@@ -48,8 +48,6 @@ import sys
 
 from diastole.config import (
     DEFAULT_ASSETS,
-    REFERENCE_AUDIO,
-    REFERENCE_MIDI,
     RESOURCE_ROOT,
     ensure_magenta_home,
 )
@@ -64,8 +62,6 @@ def require(label: str, path: Path) -> None:
 
 
 home = ensure_magenta_home()
-require("reference audio", REFERENCE_AUDIO)
-require("reference MIDI", REFERENCE_MIDI)
 require("MRT2 model", paths.models_dir() / "mrt2_small" / "mrt2_small.mlxfn")
 require("MRT2 state", paths.models_dir() / "mrt2_small" / "mrt2_small_state.safetensors")
 require("MusicCoCa resources", paths.resources_dir() / "musiccoca")

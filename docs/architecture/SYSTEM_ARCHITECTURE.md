@@ -85,8 +85,8 @@ watch app.
 ### 4.1 Diastole Server
 
 - **Generation**: keep one MRT2 streaming state alive; translate musical
-  parameters into conditioning; prefill from the reference; never restart the
-  model for each heart-rate sample. Existing implementation:
+  parameters into conditioning; prefill from the generated conditioning render;
+  never restart the model for each heart-rate sample. Existing implementation:
   `server/src/diastole/generation/`.
 - **Audio**: ring buffer, real-time playback, heartbeat and arrangement
   synthesis, mixing/limiting, WAV capture. Existing implementation:
@@ -212,7 +212,7 @@ needs outdoors.
 | Cross-platform contracts | `shared/` |
 | Architecture and operational docs | `docs/` |
 | Magenta models (external, symlinked) | `assets/magenta-rt-v2/` |
-| Reference audio/MIDI | `assets/music/` |
+| Historical music analysis assets | `assets/music/` |
 | Dance/3D assets | `3D_assets/` |
 
 The existing `docs/architecture/ENGINE_ARCHITECTURE.md` remains the detailed

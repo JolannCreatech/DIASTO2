@@ -65,7 +65,7 @@ Owns model choice, streaming state and musical conditioning.
 | `GET` | `/generation/models/{id}` | model metadata, state files, cache status |
 | `POST` | `/generation/models/{id}/load` | load/validate a model (explicit, expensive) |
 | `GET` | `/generation/options` | temperature, top-k, CFG ranges/defaults |
-| `POST` | `/generation/prefill` | build/validate prefill state for a reference |
+| `POST` | `/generation/prefill` | build/validate prefill state for a generated conditioning render |
 | `GET` | `/generation/prefill/{id}` | prefill cache status |
 | `POST` | `/generation/preview` | short offline render (no live session) |
 
@@ -178,7 +178,7 @@ Owns lifecycle, snapshots, commands and artifacts.
 | `POST` | `/sessions/{id}/stop` | stop and finalize artifacts |
 | `POST` | `/sessions/{id}/commands` | batched live controls |
 | `GET` | `/sessions/{id}/snapshot` | latest immutable snapshot |
-| `GET` | `/sessions/{id}/artifacts` | WAV/MIDI/report paths and digests |
+| `GET` | `/sessions/{id}/artifacts` | WAV/MIDI/composition/report paths and digests |
 | `GET` | `/sessions/{id}/report` | JSON report |
 | `DELETE` | `/sessions/{id}` | delete session and artifacts (explicit confirmation) |
 

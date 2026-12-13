@@ -3,7 +3,7 @@
 | Directory | Contents | In git? |
 |---|---|---|
 | `magenta-rt-v2/` | Symlinks to the external Magenta RealTime 2 checkout (`models/`, `resources/`) | No — recreated by `scripts/link_assets.sh` |
-| `music/` | Reference song and MIDI transcription used for conditioning | Yes (small files only) |
+| `music/` | Historical song/MIDI analysis material (not read at runtime) | Yes (small files only) |
 | `../3D_assets/` | Tin Man and dance FBX files for the desktop visualizer | Yes (binary, ~7 MB) |
 | `models/` | Documentation for the model layout; weights stay external | README only |
 | `presets/` | Future persisted generation presets; today presets are code-owned | README only |

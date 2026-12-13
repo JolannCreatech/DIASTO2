@@ -1,16 +1,18 @@
-"""Reference-song conditioning.
+"""Generated-composition conditioning.
 
-The recording of *If I Only Had a Heart* influences generation in two genuine
-ways:
+The session composition is rendered to a short instrumental loop and that loop
+conditions Magenta RealTime 2 in two genuine ways:
 
-1. MusicCoCa embeds 10 s windows of the recording and the resulting 12 RVQ
-   style tokens are fed to MRT2 as it plays.  The window advances with session
-   time, so the harmonic/timbral character drifts through the song.
+1. MusicCoCa embeds 10 s windows of the render and the resulting 12 RVQ style
+   tokens are fed to MRT2 as it plays.  The window advances with session time,
+   so the harmonic/timbral character drifts through the generated form.
 2. A 28 s excerpt is encoded by SpectroStream into RVQ tokens and prefilled
    into the transformer state before generation starts.  This is the same
    mechanism the C++ runtime calls ``prefill_state``.
 
-The raw recording is never mixed into the output.
+Nothing from the historical *If I Only Had a Heart* recording or transcription
+is read here.  The class keeps its historical name because the desktop app and
+the configuration surface still call this role ``reference``.
 """
 
 from __future__ import annotations
@@ -28,15 +30,9 @@ from scipy.signal import resample_poly
 
 from diastole import config as cfg
 from diastole.config import ArrangementConfig, ReferenceConfig
+from diastole.music.material import LoopMaterial
 from diastole.music.pitch import PitchProfile
-
-
-def _file_identity(path: Path) -> str:
-    try:
-        st = path.stat()
-        return f"{path}:{st.st_size}:{int(st.st_mtime)}"
-    except OSError:
-        return str(path)
+from diastole.music.styles import StylePreset, style_for_prompt
 
 
 def _digest(*parts: object) -> str:
@@ -59,7 +55,11 @@ def _resample(samples: np.ndarray, sr_in: int, sr_out: int) -> np.ndarray:
 
 
 def load_audio(path: str | Path, sample_rate: int = cfg.SAMPLE_RATE) -> tuple[np.ndarray, int]:
-    """Read an audio file as float32 stereo at ``sample_rate``."""
+    """Read an audio file as float32 stereo at ``sample_rate``.
+
+    Kept for auditing historical reference material; the runtime uses
+    :meth:`ReferenceMusic.load_audio`, which renders the composition.
+    """
 
     import soundfile as sf
 
@@ -77,53 +77,110 @@ def load_audio(path: str | Path, sample_rate: int = cfg.SAMPLE_RATE) -> tuple[np
 
 
 class ReferenceMusic:
-    """Loader, style-window cache, prefill cache and pitch profile.
+    """Renderer, style-window cache, prefill cache and pitch profile.
 
-    The conditioning source can be the original recording (``audio``), which is
-    only useful for comparison, or an instrumental rendering of the MIDI
-    transcription (``midi``).  The latter is the default for iteration 2: it
-    keeps the harmonic identity of the song but removes the vocals and the
-    noisy mix from the conditioning signal.
+    The conditioning source is always the current session's generated
+    composition.  ``set_material`` swaps the source without restarting the
+    process; the pipeline calls it once before preparing style tokens.
     """
 
-    def __init__(self, config: ReferenceConfig | None = None) -> None:
+    def __init__(
+        self,
+        config: ReferenceConfig | None = None,
+        *,
+        material: LoopMaterial | None = None,
+        arrangement: ArrangementConfig | None = None,
+    ) -> None:
         self.config = config or ReferenceConfig()
         # A pad click swaps the conditioning tokens while the generation thread
         # may be reading them; keep the swap and the reads mutually exclusive.
         self._style_lock = threading.RLock()
+        self._material: LoopMaterial | None = None
+        self._arrangement = arrangement or ArrangementConfig()
+        # The conditioning render is fixed when the material is assigned, so a
+        # later pad click cannot repoint the audio caches at a different timbre.
+        self._render_timbre: StylePreset | None = None
         self._audio: np.ndarray | None = None
         self._audio_sr: int = cfg.SAMPLE_RATE
         self._style_tokens: np.ndarray | None = None
         self._style_starts: np.ndarray | None = None
         self._pitch_profile: PitchProfile | None = None
         self._prefill_tokens: np.ndarray | None = None
-        self._prefill_meta: dict = {}
         self._prefill_state_path: Path | None = None
-        self._analysis = None
         self._render_path: Path | None = None
         self.prefill_cache_hit: bool | None = None
         self.prefill_load_seconds = 0.0
         self.prefill_compute_seconds = 0.0
-        if self.config.conditioning_source == "midi":
-            identity = _file_identity(Path(self.config.midi_path))
-            identity += (
-                f":render={self.config.midi_render_seconds}"
-                f":texture={self.config.midi_render_texture}"
-                f":percussion={int(self.config.midi_render_percussion)}"
-                f":half_time={int(self.config.midi_render_half_time)}"
-                f":version={cfg.MIDI_RENDER_VERSION}"
-            )
-        else:
-            identity = _file_identity(Path(self.config.audio_path))
-        self._identity = identity
-        self._style_digest = self._compute_style_digest()
-        self._prefill_digest = _digest(
-            self._identity,
-            self.config.prefill_excerpt_start,
-            self.config.prefill_excerpt_seconds,
-            self.config.prefill_normalize_peak,
-        )
+        self._identity = "composition:pending"
+        self._style_digest = ""
+        self._prefill_digest = ""
         Path(self.config.cache_dir).mkdir(parents=True, exist_ok=True)
+        if material is not None:
+            self.set_material(material, arrangement=arrangement)
+
+    # -- material / cache identity ---------------------------------------
+    @property
+    def material(self) -> LoopMaterial | None:
+        return self._material
+
+    @property
+    def timbre(self) -> StylePreset | None:
+        """The pad whose instruments tint the generated conditioning render."""
+
+        return style_for_prompt(self.config.text_style)
+
+    def set_material(
+        self,
+        material: LoopMaterial,
+        *,
+        arrangement: ArrangementConfig | None = None,
+    ) -> None:
+        """Point conditioning at a new composition and drop derived caches."""
+
+        with self._style_lock:
+            self._material = material
+            if arrangement is not None:
+                self._arrangement = arrangement
+            self._render_timbre = self.timbre
+            self._identity = self._composition_identity()
+            self._style_digest = self._compute_style_digest()
+            self._prefill_digest = _digest(
+                self._identity,
+                self.config.prefill_excerpt_start,
+                self.config.prefill_excerpt_seconds,
+                self.config.prefill_normalize_peak,
+            )
+            self._audio = None
+            self._audio_sr = cfg.SAMPLE_RATE
+            self._style_tokens = None
+            self._style_starts = None
+            self._pitch_profile = None
+            self._prefill_tokens = None
+            self._prefill_state_path = None
+            self._render_path = None
+            self.prefill_cache_hit = None
+            self.prefill_load_seconds = 0.0
+            self.prefill_compute_seconds = 0.0
+
+    def _composition_identity(self) -> str:
+        material = self._material
+        if material is None:
+            return "composition:pending"
+        arrangement = self._arrangement
+        timbre = self._render_timbre
+        return (
+            f"composition:{material.cache_key()}"
+            f":render={self.config.render_seconds}"
+            f":texture={arrangement.texture}"
+            f":perc={int(arrangement.percussion)}"
+            f":half={int(arrangement.half_time)}"
+            f":bass={int(arrangement.enable_bass)}"
+            f":pad={int(arrangement.enable_pad)}"
+            f":melody={int(arrangement.enable_melody)}"
+            f":harmonic={arrangement.harmonic_rhythm_beats}"
+            f":timbre={timbre.key if timbre is not None else 'default'}"
+            f":version={cfg.COMPOSITION_RENDER_VERSION}"
+        )
 
     def _compute_style_digest(self) -> str:
         """Cache key for the current style prompt (same inputs as at startup)."""
@@ -133,12 +190,13 @@ class ReferenceMusic:
             self.config.style_clip_seconds,
             self.config.style_hop_seconds,
             self.config.style_mode,
-            self.config.text_style if self.config.conditioning_source == "midi" else "",
+            self.config.text_style if self.config.text_style_blend > 0 else "",
             self.config.text_style_blend,
         )
 
+    # -- style controls ---------------------------------------------------
     def set_text_style(self, text: str) -> None:
-        """Point the reference at a new MusicCoCa prompt (no model work).
+        """Point the conditioning at a new MusicCoCa prompt (no model work).
 
         The cached tokens are dropped so the next :meth:`prepare_style_tokens`
         loads (or builds) the cache for the new digest.  Callers that need the
@@ -147,6 +205,8 @@ class ReferenceMusic:
 
         with self._style_lock:
             self.config = dataclasses.replace(self.config, text_style=str(text))
+            if self._material is not None:
+                self._identity = self._composition_identity()
             self._style_digest = self._compute_style_digest()
             self._style_tokens = None
             self._style_starts = None
@@ -158,15 +218,12 @@ class ReferenceMusic:
 
         with self._style_lock:
             self.config = dataclasses.replace(self.config, text_style=str(text))
+            if self._material is not None:
+                self._identity = self._composition_identity()
             self._style_digest = self._compute_style_digest()
             self._style_tokens = None
             self._style_starts = None
             return self.prepare_style_tokens(progress=progress)
-
-    def set_analysis(self, analysis) -> None:
-        """Share the pipeline's MIDI analysis with the reference loader."""
-
-        self._analysis = analysis
 
     # -- audio ------------------------------------------------------------
     @property
@@ -182,48 +239,64 @@ class ReferenceMusic:
 
     @property
     def duration(self) -> float:
+        if self._audio is None:
+            return float(self.config.render_seconds)
         return len(self.audio) / self.sample_rate
 
     def load_audio(self) -> np.ndarray:
-        if self.config.conditioning_source == "midi":
-            from diastole.music.midi_analysis import analyze_midi
-            from diastole.music.midi_render import load_or_render
+        """Render (or load from cache) the generated conditioning audio."""
 
-            if self._analysis is None:
-                self._analysis = analyze_midi(self.config.midi_path)
-            audio, path = load_or_render(
-                self._analysis,
-                seconds=float(self.config.midi_render_seconds),
-                sample_rate=cfg.SAMPLE_RATE,
-                config=ArrangementConfig(
-                    texture=self.config.midi_render_texture,
-                    percussion=bool(self.config.midi_render_percussion),
-                    half_time=bool(self.config.midi_render_half_time),
-                ),
-                directory=self.config.midi_render_cache,
-                progress=None,
-            )
-            self._audio = audio
-            self._audio_sr = cfg.SAMPLE_RATE
-            self._render_path = path
-        else:
-            self._audio, self._audio_sr = load_audio(self.config.audio_path)
+        if self._material is None:
+            raise RuntimeError("No composition has been assigned to the reference")
+        from diastole.music.midi_render import load_or_render
+
+        audio, path = load_or_render(
+            self._material,
+            seconds=float(self.config.render_seconds),
+            sample_rate=cfg.SAMPLE_RATE,
+            config=self._arrangement,
+            directory=self.config.render_cache,
+            timbre=self._render_timbre,
+            progress=None,
+        )
+        self._audio = audio
+        self._audio_sr = cfg.SAMPLE_RATE
+        self._render_path = path
         return self._audio
 
     # -- pitch profile ----------------------------------------------------
     def pitch_profile(self, force: bool = False) -> PitchProfile:
         if self._pitch_profile is None or force:
-            self._pitch_profile = PitchProfile.from_midi(
-                self.config.midi_path,
-                register_low=self.config.pitch_register_low,
-                register_high=self.config.pitch_register_high,
-            )
+            material = self._material
+            if material is None:
+                self._pitch_profile = PitchProfile.fallback()
+            else:
+                self._pitch_profile = PitchProfile.from_scale(
+                    material.scale_pcs,
+                    tonic=material.key_tonic,
+                    register_low=material.register_low,
+                    register_high=material.register_high,
+                    source=f"composition:{material.seed}",
+                )
         return self._pitch_profile
 
     # -- style tokens -----------------------------------------------------
     @property
     def style_cache_path(self) -> Path:
-        return Path(self.config.cache_dir) / f"reference_style_{self._style_digest}.npz"
+        return Path(self.config.cache_dir) / f"composition_style_{self._style_digest}.npz"
+
+    def style_cache_path_for(self, text: str) -> Path:
+        """Return the cache path a style prompt maps to, without mutating state."""
+
+        digest = _digest(
+            self._identity,
+            self.config.style_clip_seconds,
+            self.config.style_hop_seconds,
+            self.config.style_mode,
+            str(text) if self.config.text_style_blend > 0 else "",
+            self.config.text_style_blend,
+        )
+        return Path(self.config.cache_dir) / f"composition_style_{digest}.npz"
 
     @property
     def style_tokens(self) -> np.ndarray:
@@ -242,6 +315,8 @@ class ReferenceMusic:
         audio_embeddings: np.ndarray | None = None,
     ) -> np.ndarray:
         with self._style_lock:
+            if self._identity == "composition:pending":
+                raise RuntimeError("No composition has been assigned to the reference")
             path = self.style_cache_path
             if path.exists() and not force:
                 data = np.load(path)
@@ -250,7 +325,7 @@ class ReferenceMusic:
                 return self._style_tokens
 
             if progress and audio_embeddings is None:
-                progress("Embedding reference audio with MusicCoCa (first run only)...")
+                progress("Embedding generated conditioning audio with MusicCoCa (first run only)...")
             return self._embed_style_tokens(
                 progress=progress, model=model, audio_embeddings=audio_embeddings
             )
@@ -258,13 +333,13 @@ class ReferenceMusic:
     def audio_style_embeddings(
         self, model: object, progress: callable | None = None
     ) -> np.ndarray:
-        """Embed the reference windows once, shared by every style prompt."""
+        """Embed the generated render once, shared by every style prompt."""
 
         from magenta_rt import audio as maudio
 
         wave = maudio.Waveform(self.audio, self.sample_rate)
         if progress:
-            progress("Embedding reference windows...")
+            progress("Embedding generated conditioning windows...")
         embeddings = np.asarray(
             model.embed(
                 wave,
@@ -296,7 +371,7 @@ class ReferenceMusic:
         embeddings = np.asarray(embeddings, dtype=np.float64)
 
         blend = float(min(1.0, max(0.0, self.config.text_style_blend)))
-        if self.config.conditioning_source == "midi" and blend > 0 and self.config.text_style:
+        if blend > 0 and self.config.text_style:
             if progress:
                 progress(f"Embedding style text: {self.config.text_style!r}")
             text = model.embed(
@@ -334,7 +409,7 @@ class ReferenceMusic:
     def style_index_at(self, session_time: float) -> int:
         tokens = self.style_tokens
         if tokens.shape[0] == 0:
-            raise RuntimeError("Reference style token cache is empty")
+            raise RuntimeError("Composition style token cache is empty")
         hop = max(1e-6, self.config.style_hop_seconds)
         mode = self.config.style_mode
         if mode == "fixed":
@@ -380,7 +455,7 @@ class ReferenceMusic:
     # -- prefill ----------------------------------------------------------
     @property
     def prefill_tokens_cache_path(self) -> Path:
-        return Path(self.config.cache_dir) / f"reference_prefill_tokens_{self._prefill_digest}.npy"
+        return Path(self.config.cache_dir) / f"composition_prefill_tokens_{self._prefill_digest}.npy"
 
     @property
     def prefill_state_cache_path(self) -> Path:
@@ -402,7 +477,7 @@ class ReferenceMusic:
         from diastole._magenta import mx, paths
 
         if progress:
-            progress("Encoding the reference excerpt with SpectroStream...")
+            progress("Encoding the generated excerpt with SpectroStream...")
         encoder_path = paths.spectrostream_dir() / "spectrostream_encoder.mlxfn"
         encoder = mx.import_function(str(encoder_path))
 
@@ -431,12 +506,6 @@ class ReferenceMusic:
             )
         np.save(path, tokens)
         self._prefill_tokens = tokens
-        self._prefill_meta = {
-            "frames": int(tokens.shape[0]),
-            "encode_seconds": round(time.time() - t0, 2),
-            "start_seconds": self.config.prefill_excerpt_start,
-            "excerpt_seconds": self.config.prefill_excerpt_seconds,
-        }
         return tokens
 
     def prefill_state(
@@ -487,11 +556,14 @@ class ReferenceMusic:
         self.prefill_cache_hit = False
         self.prefill_load_seconds = 0.0
         self.prefill_compute_seconds = float(getattr(engine, "prefill_seconds", 0.0))
+        material = self._material
         meta = {
             "model": model,
             "frames": int(tokens.shape[0]),
             "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
-            "source": str(self.config.audio_path),
+            "source": "generated composition",
+            "seed": int(material.seed) if material is not None else None,
+            "key": material.key_name if material is not None else None,
             "excerpt_start_seconds": self.config.prefill_excerpt_start,
             "excerpt_seconds": self.config.prefill_excerpt_seconds,
             "state_arrays": len(state),
@@ -504,28 +576,31 @@ class ReferenceMusic:
 
     # -- reporting --------------------------------------------------------
     def info(self) -> dict:
+        material = self._material
         info = {
-            "audio_path": str(self.config.audio_path),
-            "audio_exists": Path(self.config.audio_path).exists(),
-            "midi_path": str(self.config.midi_path),
-            "midi_exists": Path(self.config.midi_path).exists(),
+            "conditioning": "generated_composition",
             "cache_dir": str(self.config.cache_dir),
+            "render_cache": str(self.config.render_cache),
+            "render_seconds": self.config.render_seconds,
+            "identity": self._identity,
             "style_clip_seconds": self.config.style_clip_seconds,
             "style_hop_seconds": self.config.style_hop_seconds,
-            "conditioning_source": self.config.conditioning_source,
-            "midi_render_texture": self.config.midi_render_texture,
-            "midi_render_percussion": bool(self.config.midi_render_percussion),
-            "midi_render_half_time": bool(self.config.midi_render_half_time),
             "style_mode": self.config.style_mode,
             "text_style": self.config.text_style,
             "text_style_blend": self.config.text_style_blend,
         }
+        if material is not None:
+            info.update(
+                {
+                    "seed": int(material.seed),
+                    "key": material.key_name,
+                    "style": material.style,
+                    "form_bars": int(material.form_bars),
+                    "theme_notes": len(material.theme),
+                }
+            )
         if self._render_path is not None:
             info["rendered_audio"] = str(self._render_path)
-        if self._analysis is not None:
-            info["midi_key"] = self._analysis.key_name
-            info["midi_loop_start_bar"] = int(self._analysis.loop_start_bar)
-            info["midi_loop_bars"] = int(self._analysis.loop_bars)
         if self._audio is not None:
             info["duration_seconds"] = round(self.duration, 3)
             info["sample_rate"] = self.sample_rate

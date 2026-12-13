@@ -12,7 +12,7 @@ complete, tested pipeline that the desktop application uses today:
 |---|---|---|
 | `diastole/generation/` | Magenta RealTime 2 streaming engine, SpectroStream prefill, mock engine | `engine/generation` |
 | `diastole/audio/` | Ring buffer, real-time mixer, heartbeat/arrangement synthesis, WAV recording | `engine/audio` |
-| `diastole/music/` | MIDI analysis/render, arrangement, style presets, reference conditioning, timeline | `engine/adaptation` |
+| `diastole/music/` | composition, arrangement/render, style presets, generated conditioning, timeline | `engine/adaptation` |
 | `diastole/signal/` | BPM validation, smoothing, physiological state, BPM → musical mapping | `heart_rate`, `training` |
 | `diastole/sensors/` | Heart-rate sensor interface and deterministic simulator | `heart_rate`, `devices` |
 | `diastole/connection/` | BLE Garmin heart-rate sensor | `devices` |

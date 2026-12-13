@@ -28,7 +28,7 @@ from diastole.connection import (
     GarminHeartRateSensor,
     create_connection,
 )
-from diastole.runtime.pipeline import Pipeline
+from diastole.runtime.pipeline import Pipeline, resolve_seed
 
 from diastole_desktop import __version__
 from diastole_desktop.interface.dashboard import LiveDashboard
@@ -48,7 +48,7 @@ def _build_config(
     audio: bool,
     prefill: bool,
     buffer_seconds: float,
-    seed: int,
+    seed: int | None,
     temperature: float,
     top_k: int,
     cfg_notes: float,
@@ -72,7 +72,6 @@ def _build_config(
     ducking: float = 0.35,
     duck_percussion: float = 0.35,
     texture: str = "electronic",
-    harmonic_mode: str = "dark_minor",
     percussion: bool = True,
     half_time: bool = False,
     mrt2_filter: bool = True,
@@ -82,12 +81,12 @@ def _build_config(
     mrt2_gate_threshold_db: float = -26.0,
     mrt2_gate_ratio: float = 4.0,
     mrt2_gate_release_seconds: float = 0.15,
-    conditioning: str = "midi",
     style_mode: str = "fixed",
     text_style: str | None = None,
     text_blend: float = 0.80,
-    loop_bars: int = 16,
+    form_bars: int = 64,
 ) -> RuntimeConfig:
+    session_seed = resolve_seed(seed)
     engine = EngineConfig(
         model_size=model,
         temperature=temperature,
@@ -110,10 +109,9 @@ def _build_config(
         heartbeat_organic=heartbeat_organic,
         heartbeat_body=heartbeat_body,
         texture=texture,
-        harmonic_mode=harmonic_mode,
         percussion=percussion,
         half_time=half_time,
-        loop_bars=loop_bars,
+        form_bars=form_bars,
     )
     mix = MixConfig(
         heartbeat_gain=heartbeat_gain,
@@ -133,13 +131,9 @@ def _build_config(
         mrt2_gate_release_seconds=mrt2_gate_release_seconds,
     )
     reference = ReferenceConfig(
-        conditioning_source=conditioning,
         style_mode=style_mode,
         text_style=default_text if text_style is None else text_style,
         text_style_blend=text_blend,
-        midi_render_texture=texture,
-        midi_render_percussion=percussion,
-        midi_render_half_time=half_time,
     )
     return RuntimeConfig(
         engine=engine,
@@ -150,7 +144,7 @@ def _build_config(
         scenario=scenario,
         duration=duration,
         output_dir=Path(out) if out else DEFAULT_OUTPUT_DIR,
-        seed=seed,
+        seed=session_seed,
     )
 
 
@@ -168,13 +162,18 @@ def _print_summary(report: dict) -> None:
     table.add_column("Result", justify="right")
     table.add_row("Session", report["session"]["name"])
     table.add_row("Mode", report["validation"].get("mode", "legacy"))
+    if "seed" in report["session"]:
+        table.add_row(
+            "Composition",
+            f"seed {report['session']['seed']} · {report['session'].get('key', '')}",
+        )
     table.add_row("Audio length", f"{report['session']['audio_seconds']:.1f} s")
     table.add_row("BPM range", f"{bpm['min']:.1f} – {bpm['max']:.1f}")
     table.add_row("Tempo range", f"{mus['tempo_min']:.1f} – {mus['tempo_max']:.1f}")
     table.add_row("Mean inference", f"{lat['mean']:.1f} ms/frame (budget 40 ms)")
     table.add_row("p95 inference", f"{lat['p95']:.1f} ms")
     table.add_row("Underruns / dropped", f"{report['buffer']['underruns']} / {report['buffer']['dropped_frames']}")
-    table.add_row("Reference windows", str(pre["style_windows"]))
+    table.add_row("Generated windows", str(pre["style_windows"]))
     table.add_row("Prefill", "yes" if pre["used"] else "no")
     table.add_row("Playback", report["playback"]["mode"])
     table.add_row("Audible output", str(report["playback"]["audible"]))
@@ -184,6 +183,8 @@ def _print_summary(report: dict) -> None:
     console.print(table)
     console.print(f"[grey62]WAV   {report['paths']['wav']}")
     console.print(f"[grey62]MIDI  {report['paths']['midi']}")
+    if "composition" in report["paths"]:
+        console.print(f"[grey62]Score {report['paths']['composition']}")
     console.print(f"[grey62]Report {report['paths']['report_json']}")
 
 
@@ -300,7 +301,13 @@ def main() -> None:
 @click.option("--mock", is_flag=True, help="Use the model-free oscillator engine.")
 @click.option("--no-audio", is_flag=True, help="Do not open an audio device (still records WAV).")
 @click.option("--no-prefill", is_flag=True, help="Skip SpectroStream prefill.")
-@click.option("--no-reference", is_flag=True, help="Do not use the reference song.")
+@click.option(
+    "--no-conditioning",
+    "--no-reference",
+    "no_reference",
+    is_flag=True,
+    help="Skip generated MusicCoCa/SpectroStream conditioning (masked style).",
+)
 @click.option("--no-dashboard", is_flag=True, help="Plain text instead of the live dashboard.")
 @click.option("--interactive", is_flag=True, help="Read bpm/scenario/stop commands from stdin.")
 @click.option(
@@ -309,7 +316,12 @@ def main() -> None:
     help="Open the fullscreen PyQt5 console (default when run from a terminal).",
 )
 @click.option("--buffer", "buffer_seconds", type=float, default=1.6, show_default=True)
-@click.option("--seed", type=int, default=7, show_default=True)
+@click.option(
+    "--seed",
+    type=int,
+    default=None,
+    help="Session seed (default: a fresh random seed; same seed reproduces the same piece).",
+)
 @click.option("--temperature", type=float, default=1.1, show_default=True)
 @click.option("--top-k", type=int, default=50, show_default=True)
 @click.option("--cfg-notes", type=float, default=2.0, show_default=True)
@@ -317,10 +329,10 @@ def main() -> None:
 @click.option("--cfg-drums", type=float, default=1.0, show_default=True)
 @click.option(
     "--mode",
-    type=click.Choice(["legacy", "midi", "hybrid"]),
+    type=click.Choice(["legacy", "composed", "hybrid"]),
     default="hybrid",
     show_default=True,
-    help="legacy=iteration-1 timeline, midi=MIDI accompaniment, hybrid=both+heartbeat.",
+    help="legacy=probabilistic timeline, composed=generated score, hybrid=score+heartbeat.",
 )
 @click.option("--no-heartbeat", is_flag=True, help="Disable the deterministic heartbeat layer.")
 @click.option(
@@ -348,14 +360,7 @@ def main() -> None:
     type=click.Choice(["electronic", "acoustic"]),
     default="electronic",
     show_default=True,
-    help="electronic=syncopated electronic groove, acoustic=iteration-2 material.",
-)
-@click.option(
-    "--harmonic-mode",
-    type=click.Choice(["dark-minor", "analysis"]),
-    default="dark-minor",
-    show_default=True,
-    help="dark-minor=original C-minor progression, analysis=transcribed loop harmony.",
+    help="electronic=syncopated electronic groove, acoustic=sparse bass/pad texture.",
 )
 @click.option("--no-percussion", is_flag=True, help="Remove snare/hat/clap/tom from the electronic texture.")
 @click.option("--half-time", is_flag=True, help="Slower perceived groove: backbeat on beat 3, heavier spacing.")
@@ -364,13 +369,6 @@ def main() -> None:
 @click.option("--mrt2-gate-threshold-db", type=float, default=-26.0, show_default=True, help="MRT2 noise-gate threshold.")
 @click.option("--mrt2-gate-ratio", type=float, default=4.0, show_default=True, help="MRT2 downward-expansion ratio.")
 @click.option("--mrt2-gate-release", type=float, default=0.15, show_default=True, help="MRT2 gate release (s).")
-@click.option(
-    "--conditioning",
-    type=click.Choice(["midi", "audio"]),
-    default="midi",
-    show_default=True,
-    help="Condition MRT2 on the MIDI render or the original recording.",
-)
 @click.option(
     "--style-mode",
     type=click.Choice(["fixed", "drift", "loop"]),
@@ -385,7 +383,7 @@ def main() -> None:
     help="Free-form MusicCoCa style/genre text, e.g. 'rock' (default: the built-in dark-minor prompt).",
 )
 @click.option("--text-blend", type=float, default=0.80, show_default=True)
-@click.option("--loop-bars", type=int, default=16, show_default=True)
+@click.option("--form-bars", type=int, default=64, show_default=True, help="Length of one generated form in bars.")
 def run(**kwargs: object) -> None:
     """Run a live heart-rate-conditioned session."""
 
@@ -422,7 +420,6 @@ def run(**kwargs: object) -> None:
         ducking=kwargs["ducking"],
         duck_percussion=kwargs["duck_percussion"],
         texture=kwargs["texture"],
-        harmonic_mode=kwargs["harmonic_mode"].replace("-", "_"),
         percussion=not kwargs["no_percussion"],
         half_time=kwargs["half_time"],
         mrt2_filter=not kwargs["no_mrt2_filter"],
@@ -430,16 +427,15 @@ def run(**kwargs: object) -> None:
         mrt2_gate_threshold_db=kwargs["mrt2_gate_threshold_db"],
         mrt2_gate_ratio=kwargs["mrt2_gate_ratio"],
         mrt2_gate_release_seconds=kwargs["mrt2_gate_release"],
-        conditioning=kwargs["conditioning"],
         style_mode=kwargs["style_mode"],
         text_style=kwargs["text_style"],
         text_blend=kwargs["text_blend"],
-        loop_bars=kwargs["loop_bars"],
+        form_bars=kwargs["form_bars"],
     )
     sensor = create_connection(
         kwargs["connection"],
         scenario=kwargs["scenario"],
-        seed=int(kwargs["seed"]),
+        seed=int(config.seed),
         address=kwargs["garmin_address"],
     )
     if isinstance(sensor, GarminHeartRateSensor):
@@ -540,7 +536,12 @@ def dev(no_smoke: bool) -> None:
 @click.option("--no-prefill", is_flag=True, help="Skip SpectroStream prefill.")
 @click.option("--no-dashboard", is_flag=True, help="Plain text instead of the live dashboard.")
 @click.option("--half-time", is_flag=True, help="Slower, heavier half-time groove.")
-@click.option("--seed", type=int, default=7, show_default=True)
+@click.option(
+    "--seed",
+    type=int,
+    default=None,
+    help="Session seed (default: a fresh random seed).",
+)
 def rec(
     duration: float,
     initial_bpm: float | None,
@@ -549,7 +550,7 @@ def rec(
     no_prefill: bool,
     no_dashboard: bool,
     half_time: bool,
-    seed: int,
+    seed: int | None,
 ) -> None:
     """Record a short WAV segment (no audio device, no live interaction)."""
 

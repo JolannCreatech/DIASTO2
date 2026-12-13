@@ -39,8 +39,9 @@ link_companion() {
   ln -s "$src" "$dst"
 }
 
-# The reference song/MIDI now live under assets/music and are reached through
-# the assets link.  The dance visualizer still reads 3D_assets.
+# The historical song/MIDI analysis files live under assets/music and are
+# reached through the assets link; they are not read during a session.  The
+# dance visualizer still reads 3D_assets.
 link_companion assets
 link_companion 3D_assets
 mkdir -p "$DIST/.cache" "$DIST/outputs"

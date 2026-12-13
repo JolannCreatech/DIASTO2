@@ -1,7 +1,7 @@
-"""Tests for the iteration-2 musical layers.
+"""Tests for the musical layers: composition render, arranger, synths, mixer.
 
-These are deliberately model-free: MIDI analysis, offline rendering, the
-BPM-locked arranger, the real-time synths and the mixer all run on CPU.
+These are deliberately model-free: procedural composition, offline rendering,
+the BPM-locked arranger, the real-time synths and the mixer all run on CPU.
 """
 
 from __future__ import annotations
@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
+import pytest
 
 from diastole.audio.mixer import (
     DownwardExpander,
@@ -24,46 +25,46 @@ from diastole.audio.synth import (
     extreme_tempo_factor,
     voice_end_fade,
 )
-from diastole.config import REFERENCE_MIDI, ArrangementConfig, MixConfig
-from diastole.music.arranger import MidiArranger
+from diastole.config import HISTORICAL_MIDI, ArrangementConfig, MixConfig
+from diastole.music.arranger import Arranger
+from diastole.music.composition import compose
 from diastole.music.midi_analysis import analyze_midi
 from diastole.music.midi_render import (
-    dark_minor_progression,
+    arrangement_pattern,
     electronic_pattern,
-    harmony_progression,
-    house_progression,
     load_or_render,
-    loop_material,
     render_arrangement,
     render_voice,
 )
 from diastole.music.styles import STYLE_BY_KEY
 
 
-def test_midi_analysis_localises_song() -> None:
-    analysis = analyze_midi(REFERENCE_MIDI)
+def _material(seed: int = 5, style: str = "deep_house", form_bars: int = 16):
+    return compose(seed, style=style, bpm=70.0, form_bars=form_bars).material
+
+
+def test_midi_analysis_remains_available_for_historical_analysis() -> None:
+    """The transcription is no longer a runtime input, but stays auditable."""
+
+    if not HISTORICAL_MIDI.exists():
+        pytest.skip("historical transcription is not checked out")
+    analysis = analyze_midi(HISTORICAL_MIDI)
     assert analysis.key_name == "Eb major"
     assert abs(analysis.bpm - 120.0) < 1e-6
     assert analysis.duration_beats > 300
-    assert analysis.loop_bars == 16
-    assert analysis.loop_start_beat >= 0
     assert len(analysis.chords) > 20
     assert len(analysis.theme) > 10
-    # The selected loop must actually fall inside the song.
-    assert analysis.loop_end_beat <= analysis.duration_beats + 1e-6
-    assert 0.0 <= analysis.key_confidence <= 1.0
 
 
-def test_loop_material_and_render_are_deterministic(tmp_path) -> None:
-    analysis = analyze_midi(REFERENCE_MIDI)
-    material = loop_material(analysis)
+def test_composition_material_and_render_are_deterministic(tmp_path) -> None:
+    material = _material()
     assert material.loop_length_beats == 64.0
     assert material.chords
     assert material.theme
 
     kwargs = dict(seconds=4.0, sample_rate=8000, seed=3)
-    a = render_arrangement(analysis, **kwargs)
-    b = render_arrangement(analysis, **kwargs)
+    a = render_arrangement(material, **kwargs)
+    b = render_arrangement(material, **kwargs)
     assert a.shape == (4 * 8000, 2)
     assert a.dtype == np.float32
     assert np.max(np.abs(a)) > 0.1
@@ -71,7 +72,7 @@ def test_loop_material_and_render_are_deterministic(tmp_path) -> None:
     assert np.array_equal(a, b)
 
     audio, path = load_or_render(
-        analysis,
+        material,
         seconds=2.0,
         sample_rate=8000,
         directory=tmp_path,
@@ -159,67 +160,15 @@ def test_style_palette_reaches_the_accompaniment_and_percussion_buses() -> None:
     assert layers.heartbeat.bpm == 60.0
 
 
-def test_house_progression_is_a_stable_four_bar_cycle() -> None:
-    analysis = analyze_midi(REFERENCE_MIDI)
-    material = loop_material(analysis)
-    progression = house_progression(material, bars=4)
-    assert len(progression) == 4
-    assert [chord.symbol for chord in progression] == ["Eb", "Ab", "Bb", "Eb"]
-    # Consecutive bars with the same harmony must collapse, not repeat.
-    assert all(
-        a.symbol != b.symbol for a, b in zip(progression, progression[1:])
-    )
-
-
-def test_dark_minor_progression_is_original_and_extended() -> None:
-    analysis = analyze_midi(REFERENCE_MIDI)
-    material = loop_material(analysis)
-    dark = ArrangementConfig(harmonic_mode="dark_minor")
-    analysis_mode = ArrangementConfig(harmonic_mode="analysis")
-
-    progression = harmony_progression(material, dark, bars=4)
-    assert [c.symbol for c in progression] == [
-        "Cm9",
-        "Abmaj7",
-        "Fm9",
-        "G7b9",
-        "Cm9",
-        "Abmaj7",
-        "Dbmaj7",
-        "G7b9",
-    ]
-    # It is a genuinely new progression, not the detected Eb-major loop.
-    assert [c.symbol for c in harmony_progression(material, analysis_mode, bars=4)] == [
-        "Eb",
-        "Ab",
-        "Bb",
-        "Eb",
-    ]
-    # Extended colours are present and the bass is anchored low.
-    assert len(progression[0].pitch_classes) == 5  # Cm9
-    assert progression[0].pitch_classes[3] == 10  # Bb, the minor seventh
-    assert progression[0].pitch_classes[4] == 2  # D, the ninth
-    assert all(chord.bass_pitch < 48 for chord in progression)
-    # Both modes share the same public chord-building entry point.
-    assert dark_minor_progression() == progression
-
-
-def test_dark_minor_pattern_uses_the_new_harmony() -> None:
-    analysis = analyze_midi(REFERENCE_MIDI)
-    material = loop_material(analysis)
-    dark = electronic_pattern(
-        material, ArrangementConfig(harmonic_mode="dark_minor"), bars=8
-    )
-    analysis_pattern = electronic_pattern(
-        material, ArrangementConfig(harmonic_mode="analysis"), bars=8
-    )
-    dark_bass = sorted({o.pitch % 12 for o in dark if o.kind == "ebass"})
-    analysis_bass = sorted({o.pitch % 12 for o in analysis_pattern if o.kind == "ebass"})
-    assert 0 in dark_bass  # C
-    assert {8, 5, 7, 1} <= set(dark_bass)  # Ab, F, G, Db
-    assert dark_bass != analysis_bass
-    # The pattern still contains the same rhythmic identity.
-    assert {o.kind for o in dark} >= {
+def test_arrangement_pattern_uses_the_composed_harmony() -> None:
+    material = _material()
+    pattern = electronic_pattern(material, ArrangementConfig(), bars=8)
+    roots = {chord.root for chord in material.chords}
+    bass_pcs = {onset.pitch % 12 for onset in pattern if onset.kind == "ebass"}
+    fifth_pcs = {(root + 7) % 12 for root in roots}
+    seventh_pcs = {(root + 10) % 12 for root in roots}
+    assert bass_pcs <= roots | fifth_pcs | seventh_pcs
+    assert {onset.kind for onset in pattern} >= {
         "snare",
         "clap",
         "hat",
@@ -229,6 +178,7 @@ def test_dark_minor_pattern_uses_the_new_harmony() -> None:
         "punchbass",
         "stab",
         "sub",
+        "lead",
     }
 
 
@@ -252,16 +202,20 @@ def test_mrt2_noise_gate_reduces_only_the_quiet_bed() -> None:
 
 
 def test_electronic_render_is_deterministic_and_percussive(tmp_path) -> None:
-    analysis = analyze_midi(REFERENCE_MIDI)
+    material = _material()
     kwargs = dict(seconds=4.0, sample_rate=8000, seed=3)
     electronic = render_arrangement(
-        analysis, config=ArrangementConfig(texture="electronic", percussion=True), **kwargs
+        material,
+        config=ArrangementConfig(texture="electronic", percussion=True),
+        **kwargs,
     )
     acoustic = render_arrangement(
-        analysis, config=ArrangementConfig(texture="acoustic"), **kwargs
+        material, config=ArrangementConfig(texture="acoustic"), **kwargs
     )
     again = render_arrangement(
-        analysis, config=ArrangementConfig(texture="electronic", percussion=True), **kwargs
+        material,
+        config=ArrangementConfig(texture="electronic", percussion=True),
+        **kwargs,
     )
     assert np.array_equal(electronic, again)
     assert not np.array_equal(electronic, acoustic)
@@ -270,11 +224,11 @@ def test_electronic_render_is_deterministic_and_percussive(tmp_path) -> None:
 
     # The two textures must use different cache files and conditioning audio.
     _, e_path = load_or_render(
-        analysis, seconds=2.0, sample_rate=8000,
+        material, seconds=2.0, sample_rate=8000,
         config=ArrangementConfig(texture="electronic"), directory=tmp_path,
     )
     _, a_path = load_or_render(
-        analysis, seconds=2.0, sample_rate=8000,
+        material, seconds=2.0, sample_rate=8000,
         config=ArrangementConfig(texture="acoustic"), directory=tmp_path,
     )
     assert e_path != a_path
@@ -310,20 +264,20 @@ def test_heartbeat_lowpass_tames_high_frequencies() -> None:
     assert high_ratio(warm_audio) < 0.25 * high_ratio(bright_audio)
 
 
-def test_electronic_arranger_adds_percussion_without_lead() -> None:
-    analysis = analyze_midi(REFERENCE_MIDI)
-    arranger = MidiArranger(
-        analysis,
+def test_electronic_arranger_adds_percussion_and_the_lead() -> None:
+    material = _material()
+    arranger = Arranger(
+        material,
         ArrangementConfig(texture="electronic", percussion=True),
         sample_rate=8000,
     )
     kinds = {onset.kind for onset in arranger._onsets}
     assert {"ebass", "punchbass", "stab", "sub", "hat", "openhat", "shaker", "tom", "snare", "clap"} <= kinds
-    assert "lead" not in kinds
+    assert "lead" in kinds
     assert "kick" not in kinds  # the heartbeat owns the low pulse live
 
-    no_percussion = MidiArranger(
-        analysis,
+    no_percussion = Arranger(
+        material,
         ArrangementConfig(texture="electronic", percussion=False),
         sample_rate=8000,
     )
@@ -335,8 +289,7 @@ def _bar_onsets(pattern, bar: int):
 
 
 def test_electronic_pattern_layers_over_eight_bars() -> None:
-    analysis = analyze_midi(REFERENCE_MIDI)
-    material = loop_material(analysis)
+    material = _material()
     pattern = electronic_pattern(material, ArrangementConfig(), bars=8)
 
     kinds = [{o.kind for o in _bar_onsets(pattern, bar)} for bar in range(8)]
@@ -364,8 +317,7 @@ def test_electronic_pattern_layers_over_eight_bars() -> None:
 
 
 def test_half_time_moves_the_backbeat_to_beat_three() -> None:
-    analysis = analyze_midi(REFERENCE_MIDI)
-    material = loop_material(analysis)
+    material = _material()
     normal = electronic_pattern(material, ArrangementConfig(), bars=1)
     half = electronic_pattern(material, ArrangementConfig(half_time=True), bars=1)
 
@@ -445,8 +397,8 @@ def test_heartbeat_tail_is_preserved_across_blocks() -> None:
 
 
 def test_arranger_is_beat_locked() -> None:
-    analysis = analyze_midi(REFERENCE_MIDI)
-    arranger = MidiArranger(analysis, ArrangementConfig(mode="hybrid"), sample_rate=8000)
+    material = _material()
+    arranger = Arranger(material, ArrangementConfig(mode="hybrid"), sample_rate=8000)
     assert arranger.loop_beats == 64.0
 
     # 4 s at 60 BPM advances exactly 4 beats; 4 s at 120 BPM advances 8.

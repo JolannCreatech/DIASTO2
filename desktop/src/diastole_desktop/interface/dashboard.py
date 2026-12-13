@@ -111,7 +111,7 @@ class LiveDashboard:
             footer.append(f"\n{snap['reference_error']}", style="bold red")
         footer.append("\ncommands: bpm <n> · scenario <name> · status · stop", style="grey50")
 
-        title = Text.assemble(("DIASTOLE ", "bold white"), ("— If I Only Had a Heart", "italic grey62"))
+        title = Text.assemble(("DIASTOLE ", "bold white"), ("— original generative score", "italic grey62"))
         return Panel(
             Group(heart, Text(""), music, Text(""), perf, Text(""), state, Text(""), Align.left(footer)),
             title=title,

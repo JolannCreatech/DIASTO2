@@ -55,9 +55,10 @@ parameters for a 1 s lookahead. It never rewrites past events.
 - Beat period comes from the mapped tempo. Notes are quantized to 16th steps.
 - Position weights: downbeat 1.0, other beats 0.85, even 16ths 0.55, odd 16ths
   0.30. At subdivision 2, odd 16ths are skipped.
-- At each bar a new three-note chord is chosen from the reference pitch-class
-  profile; the downbeat voices the chord, other steps choose a melody pitch from
-  the same profile.
+- At each bar a new three-note chord is chosen from the pitch-class profile of
+  the session composition's scale; the downbeat voices the chord, other steps
+  choose a melody pitch from the same profile. The profile is derived from the
+  composed key and register, not from the historical transcription.
 - Note duration depends on energy (shorter at high energy); velocity depends on
   dynamics.
 - Drums: kick on steps 0/8, snare on 4/12, hats on even steps, occasional open
@@ -93,9 +94,11 @@ control actually drives the note pattern instead of handing silence back to the
 model. Active pitches become `1`, pitches with an onset in the next 40 ms become
 `2`.
 
-The MusicCoCa style tokens are separate: 12 tokens from the reference window
-active at the current session time, or `-1` for all 12 if reference preparation
-failed.
+The MusicCoCa style tokens are separate: 12 tokens from the generated
+conditioning window active at the current session time, or `-1` for all 12 if
+conditioning preparation failed. In hybrid/composed mode the conditioning
+timeline carries the composed pitched arrangement (bass, pads/stabs and lead);
+the heartbeat and deterministic percussion stay out of it.
 
 ## 5. What the report measures
 

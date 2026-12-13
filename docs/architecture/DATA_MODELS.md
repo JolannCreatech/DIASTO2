@@ -114,7 +114,7 @@ Rules:
 ```
 
 The current session directory already produces `audio.wav`, `score.mid`,
-`midi_analysis.json`, `report.json` and `report.md`. The wire `TrainingSession`
+`composition.json`, `report.json` and `report.md`. The wire `TrainingSession`
 is the index record; artifacts remain files with digests.
 
 ## 5. Music track
@@ -142,8 +142,9 @@ is the index record; artifacts remain files with digests.
 }
 ```
 
-`source` is `generated`, `imported` or `reference`. Reference conditioning
-material is not automatically part of the user's playable library.
+`source` is `generated`, `imported` or `reference`. Generated conditioning
+renders are session artifacts, not automatically part of the user's playable
+library.
 
 ## 6. Generation preset
 
@@ -162,10 +163,9 @@ material is not automatically part of the user's playable library.
   "cfg": {"musiccoca": 3.0, "notes": 2.0, "drums": 1.0},
   "arrangement": {
     "texture": "electronic",
-    "harmonic_mode": "dark_minor",
     "percussion": true,
     "half_time": false,
-    "loop_bars": 16
+    "form_bars": 64
   },
   "mix": {
     "heartbeat_gain": 1.05,

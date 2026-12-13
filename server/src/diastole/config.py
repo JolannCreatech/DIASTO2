@@ -65,10 +65,15 @@ RESOURCE_ROOT = resolve_resource_root()
 DEFAULT_ASSETS = RESOURCE_ROOT / "assets"
 DEFAULT_OUTPUT_DIR = RESOURCE_ROOT / "outputs"
 DEFAULT_CACHE_DIR = RESOURCE_ROOT / ".cache"
-REFERENCE_AUDIO = (
+HISTORICAL_AUDIO = (
     RESOURCE_ROOT / "assets" / "music" / "The Wizard Of Oz - If I Only Had A Heart.mp3"
 )
-REFERENCE_MIDI = RESOURCE_ROOT / "assets" / "music" / "basic_pitch_transcription.mid"
+HISTORICAL_MIDI = (
+    RESOURCE_ROOT / "assets" / "music" / "basic_pitch_transcription.mid"
+)
+# Historical aliases kept for analysis scripts that predate the composed score.
+REFERENCE_AUDIO = HISTORICAL_AUDIO
+REFERENCE_MIDI = HISTORICAL_MIDI
 
 # ---------------------------------------------------------------------------
 # MRT2 constants (verified from the Magenta RealTime 2 source)
@@ -93,12 +98,10 @@ DEFAULT_PPQ = 480
 
 # Bump when the deterministic render/voice code changes so cached conditioning
 # audio, style tokens and prefill state cannot silently describe an older mix.
-# v5: iteration-4 layered drums with calibrated per-voice percussion ceilings.
-# v6: iteration-5 dark-minor reharmonisation, darker stabs/arp and a shorter
-#     conditioning reverb tail.
-# v7: keep the syncopated 16th-note stab/arp rhythm while retaining the darker
-#     voices, so the groove's motion survives the reharmonisation.
-MIDI_RENDER_VERSION = 7
+# v8: session-seeded procedural composition (generated conditioning audio).
+COMPOSITION_RENDER_VERSION = 8
+# Historical alias kept for callers that still quote the old cache version.
+MIDI_RENDER_VERSION = COMPOSITION_RENDER_VERSION
 
 
 # ---------------------------------------------------------------------------
@@ -135,49 +138,42 @@ class EngineConfig:
 
 @dataclasses.dataclass(frozen=True)
 class ReferenceConfig:
-    """How the source recording is ingested."""
+    """Configuration for the *generated* conditioning source.
 
-    audio_path: Path = REFERENCE_AUDIO
-    midi_path: Path = REFERENCE_MIDI
+    The class keeps its historical name so the desktop app and existing
+    configuration files keep working, but it no longer points at a recording or
+    a MIDI file.  :class:`~diastole.music.reference.ReferenceMusic` renders the
+    session composition to audio, embeds that audio with MusicCoCa, blends the
+    selected text style, and encodes an excerpt with SpectroStream for prefill.
+    """
+
     cache_dir: Path = DEFAULT_CACHE_DIR
+    # Length of the instrumental render used for style windows and prefill.
+    render_seconds: float = 48.0
+    render_cache: Path = DEFAULT_CACHE_DIR / "composition"
     style_clip_seconds: float = 10.0
     style_hop_seconds: float = 5.0
-    style_speed: float = 1.0  # how fast we walk through the song
+    style_speed: float = 1.0  # how fast we walk through the generated render
     style_offset_seconds: float = 0.0
     prefill_excerpt_start: float = 15.0
     prefill_excerpt_seconds: float = 28.0
     prefill_normalize_peak: float = 0.9
-    pitch_register_low: int = 48
-    pitch_register_high: int = 76
 
-    # --- iteration-2 conditioning options -----------------------------
-    # "audio"    -> the file at ``audio_path`` (default: the MP3 recording)
-    # "midi"     -> an instrumental rendering of the MIDI, generated on demand
-    conditioning_source: str = "midi"
+    # --- generated-conditioning options --------------------------------
     style_mode: str = "fixed"  # drift | fixed | loop
     style_position_seconds: float = 0.0
-    style_speed: float = 1.0
     text_style: str = (
         "dark minor-key deep house, hypnotic and introspective, deep analog bass, "
         "sparse minor piano stabs, dark atmospheric pads, restrained percussion, "
         "nocturnal, instrumental, no vocals, no acoustic guitar, no cheerful melody"
     )
-    text_style_blend: float = 0.80  # 0 = audio only, 1 = text only
+    text_style_blend: float = 0.80  # 0 = generated audio only, 1 = text only
     text_style_seed: int = 0
-    midi_render_seconds: float = 48.0
-    midi_render_cache: Path = DEFAULT_CACHE_DIR / "reference"
-    # The render that conditions MRT2 uses the same texture/percussion choice
-    # as the live arrangement, so the model hears the intended genre.
-    midi_render_texture: str = "electronic"
-    midi_render_percussion: bool = True
-    midi_render_half_time: bool = False
 
     def as_dict(self) -> dict:
         d = dataclasses.asdict(self)
-        d["audio_path"] = str(self.audio_path)
-        d["midi_path"] = str(self.midi_path)
         d["cache_dir"] = str(self.cache_dir)
-        d["midi_render_cache"] = str(self.midi_render_cache)
+        d["render_cache"] = str(self.render_cache)
         return d
 
 
@@ -238,12 +234,16 @@ class SchedulerConfig:
 
 @dataclasses.dataclass(frozen=True)
 class ArrangementConfig:
-    """BPM-locked arrangement of the MIDI-derived musical material.
+    """BPM-locked arrangement of the session's composed material.
 
     ``mode`` selects the behaviour:
-      * ``legacy``  - the original probabilistic timeline (iteration 1);
-      * ``midi``    - deterministic MIDI-derived bass/pad/melody, no heartbeat;
-      * ``hybrid``  - MIDI-derived material plus the deterministic heartbeat.
+      * ``legacy``   - the original probabilistic timeline (iteration 1);
+      * ``composed`` - the deterministic bass/pad/lead arrangement;
+      * ``hybrid``   - the composed material plus the deterministic heartbeat.
+
+    ``form_bars`` is the length of one generated form.  The default 64 bars is
+    long enough that a normal session never hears the whole piece twice; if it
+    does, the arranger repeats the form with the live tempo.
     """
 
     mode: str = "hybrid"
@@ -268,28 +268,18 @@ class ArrangementConfig:
     # When enabled, only those extremes get a tighter heartbeat and soft voice
     # endings, with a smooth ramp and a dead zone over the sweet spot.
     extreme_bpm_stabilization: bool = True
-    # "acoustic" keeps the iteration-2 piano/string-like material; "electronic"
-    # renders a syncopated, percussion-forward electronic groove.
+    # "acoustic" keeps a piano/string-like material; "electronic" renders a
+    # syncopated, percussion-forward electronic groove.
     texture: str = "electronic"
-    # "dark_minor" replaces the transcribed major loop with an original
-    # C-minor-family progression; "analysis" keeps the detected progression.
-    harmonic_mode: str = "dark_minor"
     percussion: bool = True
     half_time: bool = False
     beats_per_bar: int = 4
+    form_bars: int = 64
     harmonic_rhythm_beats: int = 2
     enable_bass: bool = True
     enable_pad: bool = True
     enable_melody: bool = True
-    melody_density: float = 0.60
     pad_density: float = 0.90
-    bass_octave: int = 2
-    loop_start_bar: int | None = None
-    loop_bars: int = 16
-    theme_bars: int = 16
-    quantize_beats: float = 0.25
-    humanise_seconds: float = 0.006
-    seed: int = 7
 
     def as_dict(self) -> dict:
         return dataclasses.asdict(self)

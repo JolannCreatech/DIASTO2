@@ -1,7 +1,7 @@
 # Architecture
 
 DIASTOLE has one job: keep a single MRT2 stream alive while physiological and
-reference-song signals change the **conditioning** of that stream. It never
+generated-score signals change the **conditioning** of that stream. It never
 restarts the model per BPM measurement.
 
 ## Data flow
@@ -14,11 +14,12 @@ BpmProcessor
 BpmMapper
     -> MusicalParameters(tempo, density, activity, dynamics, intensity, ...)
 ┌────────────────────────── generation thread ──────────────────────────┐
+│ Session seed -> Composer -> key, chords, phrases, lead + metrics      │
 │ MusicalTimeline (full, written to MIDI)                               │
-│   hybrid: MidiArranger walks the beat clock                          │
-│           shared 8-bar pattern -> harmony/bass + percussion events   │
+│   hybrid: Arranger walks the beat clock                               │
+│           long-form score -> lead + harmony/bass + percussion events  │
 │   legacy: TimelineScheduler on a 16th-note grid                       │
-│ MRT2 conditioning timeline (hybrid: harmonic voices only)             │
+│ MRT2 conditioning timeline (pitched arrangement, lead included)       │
 │   -> FrameAdapter -> style[12] + notes[128] + drum[1] at 25 Hz        │
 │ MRT2Engine (persistent streaming state)                               │
 │   -> 1920x2 float32 @ 48 kHz per frame -> RingBuffer                  │
@@ -35,13 +36,14 @@ RingBuffer -> AudioPlayer thread
 `MusicalTimeline` is the single source of truth for the full arrangement. The
 MIDI writer and the 25 Hz adapter read the same event objects, so the score on
 disk and the tensors sent to the model cannot drift apart. In `hybrid` mode a
-second, reduced conditioning timeline carries the harmonic/bass voices
-(acoustic `bass`/`pad`, or electronic `ebass`/`sub`/`stab`); the lead theme and
-the heartbeat pulse are deliberately kept away from MRT2. The electronic default
-uses `harmonic_mode=dark_minor`, an original eight-bar C-minor-family progression
-(`Cm9–Abmaj7–Fm9–G7b9–Cm9–Abmaj7–Dbmaj7–G7b9`) with extended voicings, instead of
-the analysed Eb-major loop; `--harmonic-mode analysis` restores the transcribed
-harmony for comparison.
+second, reduced conditioning timeline carries the composed pitched arrangement
+(bass, pads/stabs and the lead); the heartbeat and deterministic percussion are
+deliberately kept away from MRT2. The composition itself is generated once at
+session start from the seed: a functional progression in a chosen key, expanded
+into a 64-bar form of statement/answer/development/return phrases with capped
+leaps, chord tones on strong beats and breathing gaps. `--mode composed` plays
+that score without the heartbeat; `--mode legacy` keeps the older probabilistic
+timeline as a fallback.
 
 ## Four layers
 
@@ -246,9 +248,8 @@ MRT2's Python API does not expose audio continuation, but the exported function
 accepts `forced_tokens`. The engine implements the same mechanism as the C++
 runtime's `prefill_state`:
 
-1. Encode a 28 s excerpt of the conditioning source (by default the MIDI
-   render; with `--conditioning audio`, the MP3 from 15 s) with
-   `spectrostream_encoder.mlxfn` at 25 Hz -> `(650, 12)` RVQ codes.
+1. Encode a 28 s excerpt of the generated conditioning render (by default from
+   15 s) with `spectrostream_encoder.mlxfn` at 25 Hz -> `(650, 12)` RVQ codes.
 2. Make each forced code unique across the 12 codebooks with
    `raw + k*1024 + 6`, shape `(1, 1, 12)`.
 3. Run 649 forced frames through the transformer, then inject the last frame
@@ -258,36 +259,38 @@ runtime's `prefill_state`:
 
 A cold start and a prefilled start produce materially different audio (earlier
 comparison: correlation 0.011, peak 0.816 vs 0.434), confirming that the
-recording changes generation rather than merely playing alongside it.
+generated excerpt changes generation rather than merely playing alongside it.
 
-### Reference conditioning
+### Generated conditioning
 
-- By default the conditioning source is an **instrumental rendering of the MIDI
-  transcription**, not the MP3 (`ReferenceConfig.conditioning_source="midi"`).
-  The 4/4 120 BPM transcription is analysed, a 16-bar loop is selected
-  (bars 44–59, Eb–Ab–Bb–Eb), and a 48 s deterministic render is cached under
-  `.cache/reference/`.
-- `--texture electronic` (default) renders that loop with the shared eight-bar
+- The conditioning source is a **deterministic offline render of the session
+  composition**, cached under `.cache/reference/`. No recording or MIDI file is
+  read at session time. The render starts from bar 1 so the prefill and style
+  windows follow the same material the arranger plays.
+- `--texture electronic` (default) renders the composed form with the shared
   electronic pattern (deep and punch bass, offbeat stabs, sub pad, arpeggio,
   shimmer, and layered snare/clap/hats/shaker/toms, plus a four-on-the-floor
-  kick for the conditioning render only). `--texture acoustic` restores the
-  iteration-2 bass/pad/lead render. The texture, percussion flag, half-time
-  flag and render version are part of the render, style-token and prefill cache
-  identities, so the model always hears the same genre as the live arrangement.
+  kick for the conditioning render only). `--texture acoustic` renders a sparse
+  bass/pad/lead version. Texture, percussion flag, half-time flag, composition
+  digest and render version are part of the render, style-token and prefill
+  cache identities, so the model always hears the same genre as the live
+  arrangement and a new seed produces new caches.
 - MusicCoCa embeds 10 s windows with a 5 s hop across that render, producing 10
   style windows of 12 RVQ tokens; the active window advances with session time
   (`fixed`, `drift` or `loop` modes). A text embedding can be blended in before
-  tokenisation (`--text-style`, `--text-blend`) so the model is nudged toward
+  tokenisation (`--style`, `--text-blend`) so the model is nudged toward
   "punchy electronic house, syncopated percussion, prominent snare backbeat,
   deep analog bass, arpeggiated synths, dark atmospheric pads, driving,
   instrumental, no vocals, no acoustic guitar".
 - The prefill excerpt is taken from the same render, so the transformer state
-  continues the intended electronic texture rather than a vocal recording or
-  the older acoustic arrangement.
-- The MP3 remains available for the `--conditioning audio` ablation and is
-  still analysed for comparison; it is never mixed into the output.
-- The pitch-class profile for the legacy note scheduler comes from
-  `assets/music/basic_pitch_transcription.mid`, voiced in MIDI register 48–76.
+  continues the intended texture rather than a vocal recording or a historical
+  arrangement.
+- The pitch-class profile for the legacy note scheduler is derived from the
+  composed scale and register (`PitchProfile.from_scale`), not from a MIDI
+  transcription.
+- The historical *If I Only Had a Heart* MP3 and Basic Pitch transcription stay
+  in `assets/music/` for offline analysis and comparison. They are never read by
+  the runtime.
 
 ### Mixing and atmosphere
 
@@ -322,7 +325,7 @@ Every session directory contains:
 |---|---|
 | `audio.wav` | 16-bit stereo 48 kHz recording of the **mixed** output (playback thread). |
 | `score.mid` | Type-1 SMF with tempo map, notes and drums; atomically rewritten every 2 audio seconds and at shutdown. |
-| `midi_analysis.json` | Key, chords, bars, loop, theme, diagnostics and stats (non-legacy modes). |
+| `composition.json` | Canonical generated score: seed, key/scale, chords, phrases, notes and musical metrics. |
 | `report.json` | Configuration, measurements, validation and per-frame time series. |
 | `report.md` | Human-readable summary of the same report. |
 

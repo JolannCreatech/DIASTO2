@@ -1,8 +1,9 @@
 # DIASTOLE
 ![](<Interface.png>)
-Real-time music generation driven by a heartbeat and by the song
-*“If I Only Had a Heart”* (The Wizard of Oz), using **Magenta RealTime 2** on
-Apple Silicon.
+Real-time music generation driven by a heartbeat and by an **original,
+session-seeded score**, using **Magenta RealTime 2** on Apple Silicon. Each
+session composes its own multi-phrase melody and harmony; no reference
+recording is needed at runtime.
 
 The CLI has three commands:
 
@@ -13,11 +14,13 @@ The CLI has three commands:
 | `diastole rec` | Record a short WAV segment without opening an audio device. |
 
 See [`docs/architecture/ENGINE_ARCHITECTURE.md`](docs/architecture/ENGINE_ARCHITECTURE.md)
-for the signal chain, [`docs/software/COMMANDS.md`](docs/software/COMMANDS.md)
-for every option, [`docs/software/MAPPING.md`](docs/software/MAPPING.md) for the
-BPM → tempo mapping, [`docs/software/TESTING.md`](docs/software/TESTING.md) for
-verification and [`docs/software/LIMITATIONS.md`](docs/software/LIMITATIONS.md)
-for what is not claimed.
+for the signal chain, [`docs/software/COMPOSITION.md`](docs/software/COMPOSITION.md)
+for the composer and its real-model validation,
+[`docs/software/COMMANDS.md`](docs/software/COMMANDS.md) for every option,
+[`docs/software/MAPPING.md`](docs/software/MAPPING.md) for the BPM → tempo
+mapping, [`docs/software/TESTING.md`](docs/software/TESTING.md) for verification
+and [`docs/software/LIMITATIONS.md`](docs/software/LIMITATIONS.md) for what is
+not claimed.
 
 The DIASTO² target architecture (server, desktop, iOS, ESP32 player and shared
 protocols) is described in
@@ -54,6 +57,8 @@ uv run diastole run --interactive                    # type bpm/scenario/stop
 uv run diastole run --half-time                      # heavier, slower groove
 uv run diastole run --style rock                     # free-form MusicCoCa style prompt
 uv run diastole run --style acoustic                 # any genre/text you want
+uv run diastole run --seed 42                        # reproduce one exact piece
+uv run diastole run --form-bars 32                   # shorter composed form
 uv run diastole run --connection garmin              # BPM from a Garmin BLE strap
 uv run diastole run --no-gui                         # force the old terminal dashboard
 ```
@@ -82,9 +87,12 @@ simulated BPM. Nothing is phase-locked to individual sensor beats: the mapped
 tempo drives the internal heartbeat clock, as before.
 
 `--style TEXT` is a free-form prompt passed to MusicCoCa (e.g. `rock`,
-`acoustic`, `electronic`, `jazz in a smoky bar`). With no `--style`, the current
-dark-minor deep-house prompt is used unchanged. `--text-style` remains as an
-alias.
+`acoustic`, `electronic`, `jazz in a smoky bar`). When the session starts, the
+matching style also selects the melodic profile used to compose the score. While
+the session is running, the performance pads change instruments and the MusicCoCa
+prompt immediately, but the composed notes stay fixed for that session. With no
+`--style`, the current dark-minor deep-house prompt is used unchanged.
+`--text-style` remains as an alias.
 
 `--no-audio` keeps the full generation and WAV recording but does not open an
 audio device. All heartbeat, harmony, percussion, MRT2 and mix options are
@@ -152,15 +160,35 @@ uv run diastole rec --mock                           # no model, fast pipeline c
 ```
 
 Each run creates a timestamped directory with `audio.wav` (48 kHz stereo),
-`score.mid`, `midi_analysis.json`, `report.json` and `report.md`.
+`score.mid`, `composition.json`, `report.json` and `report.md`.
+
+## Composition
+
+Every session resolves one seed: `--seed N`, or a fresh random seed when none is
+given. The composer uses it to choose the key, mode, functional progression,
+motifs, phrase transformations and rhythm. The result is a long-form score —
+64 bars by default, four or eight bars per phrase depending on the style — with
+section roles, controlled motif returns, breathing gaps between phrases and
+chord tones on strong beats. The style profile caps leaps, sets density,
+syncopation and register, and rejects identical consecutive phrases.
+
+- The same seed reproduces the same key, chords, notes and `composition.json`;
+  a different seed produces a musically different piece.
+- The rendered conditioning audio, pitch profile, prefill state and style caches
+  all derive from that composition.
+- `--form-bars` changes the form length (rounded to whole phrases). A session
+  longer than the form repeats it at the live tempo.
+- The composed score is written before the model loads, and `report.json`
+  includes measurable melody constraints.
 
 ## Configuration
 
-The defaults use the `hybrid` mode: a deterministic heartbeat plus an
-electronic eight-bar arrangement, with MRT2 providing a filtered atmosphere.
-`--harmonic-mode dark-minor` (default) uses an original C-minor progression;
-`--harmonic-mode analysis` uses the transcribed loop harmony. Per-layer gains,
-the MRT2 noise gate, the groove and all model controls are exposed as run
+The defaults use the `hybrid` mode: a deterministic heartbeat plus the composed
+score (64 bars by default), with MRT2 providing a filtered atmosphere
+conditioned on an offline render of that same score. `--mode composed` removes
+the heartbeat and plays only the score; `--mode legacy` falls back to the older
+probabilistic timeline while still writing the score for reference. Per-layer
+gains, the MRT2 noise gate, the groove and all model controls are exposed as run
 options; see [`docs/software/COMMANDS.md`](docs/software/COMMANDS.md).
 
 ## macOS .app packaging (prepared, not built here)
@@ -193,7 +221,7 @@ desktop/          PyQt5 console (Python package `diastole_desktop`)
 mobile/ios/       reserved SwiftUI companion app
 firmware/player/  reserved ESP32 player firmware
 shared/           wire schemas, protocols and shared documentation
-assets/           reference music, model documentation, preset home
+assets/           historical music analysis, model documentation, preset home
 3D_assets/        Tin Man and dance FBX files (desktop visualizer)
 docs/             architecture, hardware, software, protocols, research
 scripts/          asset link, first-launch check, packaging and Tin Man build

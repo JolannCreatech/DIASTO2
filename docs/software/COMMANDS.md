@@ -43,13 +43,13 @@ uv run diastole run --no-gui                # force the terminal dashboard
 | `--mock` | model-free engine |
 | `--no-audio` | record-only simulated sink |
 | `--no-prefill` | skip SpectroStream state injection |
-| `--no-reference` | no MusicCoCa/prefill; masked style tokens |
+| `--no-conditioning`, `--no-reference` | skip generated MusicCoCa/prefill conditioning; masked style tokens (`--no-reference` is a compatibility alias) |
 | `--no-dashboard` | plain text instead of the live dashboard |
 | `--interactive` | read `bpm` / `scenario` / `status` / `stop` from stdin |
 | `--gui` / `--no-gui` | force the fullscreen Qt console or the terminal dashboard (default: Qt when stdout is a TTY) |
 | `--buffer S` | ring buffer seconds (default 1.6) |
-| `--seed N` | scheduler/engine seed (default 7) |
-| `--mode legacy\|midi\|hybrid` | legacy timeline / MIDI accompaniment / MIDI + heartbeat (default hybrid) |
+| `--seed N` | session seed (default: fresh random; the same seed reproduces the score) |
+| `--mode legacy\|composed\|hybrid` | probabilistic timeline / composed score only / composed score + heartbeat (default `hybrid`) |
 | `--no-heartbeat` | disable the deterministic heartbeat layer |
 | `--heartbeat-pattern heartbeat\|pulse\|kick` | heartbeat figure |
 | `--heartbeat-lowpass HZ` | heartbeat bus low-pass cutoff (default 140; `0` disables) |
@@ -61,20 +61,34 @@ uv run diastole run --no-gui                # force the terminal dashboard
 | `--heartbeat-gain`, `--accompaniment-gain`, `--percussion-gain`, `--mrt2-gain`, `--reference-gain`, `--master-gain` | layer gains (defaults 1.05 / 0.44 / 0.95 / 0.26 / 0 / 0.86) |
 | `--ducking 0..1` | heartbeat sidechain on MRT2 and harmony (default 0.35) |
 | `--duck-percussion 0..1` | extra MRT2 ducking from percussion hits (default 0.35) |
-| `--texture electronic\|acoustic` | electronic groove (default) or bass/pad/lead material |
-| `--harmonic-mode dark-minor\|analysis` | original C-minor progression (default) or transcribed harmony |
+| `--texture electronic\|acoustic` | syncopated electronic groove (default) or sparse bass/pad/lead texture |
 | `--no-percussion` | remove snare/clap/hats/toms |
 | `--half-time` | backbeat on beat 3, heavier spacing |
 | `--no-mrt2-filter` | disable the 250 Hz–6 kHz MRT2 band-pass |
 | `--no-mrt2-noise-gate` | disable the MRT2 noise-floor expander |
 | `--mrt2-gate-threshold-db`, `--mrt2-gate-ratio`, `--mrt2-gate-release` | expander settings (defaults −26 dBFS, 4:1, 0.15 s) |
-| `--conditioning midi\|audio` | condition MRT2 on the MIDI render (default) or MP3 |
 | `--style-mode fixed\|drift\|loop` | how the MusicCoCa window advances |
-| `--style TEXT` | free-form MusicCoCa style/genre prompt (e.g. `rock`, `acoustic`, `electronic`); `--text-style` is an alias. Without it, the built-in dark-minor deep-house prompt is used unchanged. |
-| `--text-blend 0..1` | style-text blend weight (default 0.80; higher makes the style prompt dominate the reference audio) |
-| `--loop-bars N` | MIDI loop length (default 16) |
+| `--style TEXT` | free-form MusicCoCa style/genre prompt (e.g. `rock`, `acoustic`, `electronic`); `--text-style` is an alias. At launch the matching style also selects the melodic profile of the composed score. Without it, the built-in dark-minor deep-house prompt is used unchanged. |
+| `--text-blend 0..1` | style-text blend weight (default 0.80; higher makes the style prompt dominate the generated conditioning audio) |
+| `--form-bars N` | composed form length in bars (default 64; rounded to whole phrases) |
 | `--temperature`, `--top-k`, `--cfg-notes`, `--cfg-musiccoca`, `--cfg-drums` | MRT2 sampling/CFG controls |
 | `--model NAME` | model directory under `assets/magenta-rt-v2/models` |
+
+### Composition and seeds
+
+The session seed is resolved once and shared by the composer, the scheduler and
+the simulated sensor. With `--seed 42`, every run produces the same key, chord
+progression and lead line. Different seeds change the key/mode, progression,
+motifs and rhythms. `composition.json` records the chosen key, scale, chords,
+phrases, notes and musical metrics.
+
+The default form is 64 bars. The composer lays out four- or eight-bar phrases
+with statement/answer/development/return roles, keeps chord tones on strong
+beats, caps leaps according to the style profile and leaves a breathing gap at
+the end of each phrase. A session that outlasts the form repeats it at the live
+tempo; it is not an endless through-composed piece. Style pads change the
+instruments and MusicCoCa prompt live, but the composed notes remain those
+chosen at launch.
 
 ### Fullscreen Qt console
 
@@ -114,10 +128,13 @@ a pad changes the timbre rather than the volume. New notes use the new palette
 immediately; voices already ringing finish with their original instrument.
 The pads still do not touch the heartbeat, the BPM mapping or any mixer gain:
 the boum-boums come from the heart rate alone and their level is controlled by
-`BOUM // HEART`. All eight token caches are prepared at startup with a single
-MusicCoCa model load, so switching is immediate and never runs inference on the
-GUI thread. The instrument change also works with `--no-reference` or `--mock`;
-only the text-conditioning part is absent there. Clicking the active pad again
+`BOUM // HEART`. The composed melody is fixed when the session starts: launch
+`run --style rock` to compose with the rock profile, or use a different seed.
+All eight token caches are prepared at startup with a single MusicCoCa model
+load; on a repeat launch every cache already exists, so the model is not loaded
+again. Switching is immediate and never runs inference on the GUI thread. The
+instrument change also works with `--no-conditioning` or `--mock`; only the
+text-conditioning part is absent there. Clicking the active pad again
 (shortcut: the same `1`–`8` key) clears it and returns the running session to the
 built-in dark-minor default style. `--style rock` selects the matching pad on
 launch.
@@ -181,7 +198,7 @@ uv run diastole rec --mock --no-prefill --no-dashboard
 | `--no-prefill` | cold start |
 | `--no-dashboard` | plain text progress |
 | `--half-time` | slower, heavier groove |
-| `--seed N` | deterministic seed |
+| `--seed N` | session seed (default: fresh random; the same seed reproduces the score) |
 
 ## Outputs
 
@@ -191,6 +208,6 @@ Each run creates `outputs/<session>/` (or under `--out`):
 |---|---|
 | `audio.wav` | 48 kHz, 16-bit stereo recording of the mixed output. |
 | `score.mid` | Type-1 SMF for the session (tempo map, notes, drums). |
-| `midi_analysis.json` | Key, chords, bars, loop, theme and diagnostics. |
+| `composition.json` | Canonical generated score: seed, key/scale, chords, phrases, notes and musical metrics. |
 | `report.json` | Full session measurements and per-frame time series. |
 | `report.md` | Human-readable summary. |

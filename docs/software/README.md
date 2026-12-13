@@ -7,6 +7,7 @@ current product, not the target architecture.
 |---|---|
 | [`ENGINE_ARCHITECTURE.md`](../architecture/ENGINE_ARCHITECTURE.md) | Signal chain, MRT2 integration, mixer, dance visualizer |
 | [`COMMANDS.md`](COMMANDS.md) | Every `diastole run/dev/rec` option |
+| [`COMPOSITION.md`](COMPOSITION.md) | Seeded composer, style profiles and real-model validation |
 | [`MAPPING.md`](MAPPING.md) | BPM → musical parameters and report metrics |
 | [`TESTING.md`](TESTING.md) | Test suite, real-model checks and reproduction |
 | [`LIMITATIONS.md`](LIMITATIONS.md) | Honest list of what the current prototype does not do |

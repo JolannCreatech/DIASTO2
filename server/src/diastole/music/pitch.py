@@ -1,9 +1,9 @@
-"""Pitch material derived from the reference transcription.
+"""Pitch material for the legacy probabilistic scheduler.
 
-The generated control score should be harmonically related to
-*If I Only Had a Heart*, so pitch classes are sampled from a duration-weighted
-histogram of the existing MIDI transcription.  A fixed fallback (C major) is
-used when the MIDI file is missing or empty.
+The live composed path derives its melody from the session composition and only
+uses :class:`PitchProfile` to give the fallback scheduler a compatible register
+and scale.  ``from_midi`` remains available for historical analysis of the
+reference transcription, but the runtime never calls it.
 """
 
 from __future__ import annotations
@@ -50,6 +50,35 @@ class PitchProfile:
             register_low=register_low,
             register_high=register_high,
             source="fallback",
+        )
+
+    @classmethod
+    def from_scale(
+        cls,
+        scale_pcs: tuple[int, ...] | list[int],
+        *,
+        tonic: int = 0,
+        register_low: int = 48,
+        register_high: int = 76,
+        source: str = "composition",
+    ) -> "PitchProfile":
+        """Build a profile from a composed scale.
+
+        Scale tones share the weight; the tonic and fifth are emphasized so the
+        legacy scheduler still gravitates to stable degrees.
+        """
+
+        weights = np.zeros(12, dtype=np.float64)
+        pcs = [int(pc) % 12 for pc in scale_pcs] or [0, 2, 4, 5, 7, 9, 11]
+        for pc in pcs:
+            weights[pc] = 1.0
+        weights[int(tonic) % 12] = 1.6
+        weights[(int(tonic) + 7) % 12] = 1.3
+        return cls(
+            weights=_normalise(weights),
+            register_low=register_low,
+            register_high=register_high,
+            source=source,
         )
 
     @classmethod

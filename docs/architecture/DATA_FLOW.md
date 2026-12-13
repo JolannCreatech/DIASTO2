@@ -10,6 +10,9 @@ Status legend:
 ## 1. Current (implemented) flow
 
 ```
+Session seed ──► Composer ── key, chords, phrases, lead notes
+        │                     (feeds the arranger below)
+        ▼
 Garmin strap or simulator
         │ BLE notification / 4 Hz sample
         ▼
@@ -21,7 +24,7 @@ BpmProcessor ── validate → median → slew-limited EMA → PhysiologicalSt
         ▼
 BpmMapper ── MusicalParameters(tempo, density, activity, dynamics, intensity)
         │
-        ├──► Timeline / MidiArranger ── notes + drums + MIDI snapshot
+        ├──► Arranger (composed score on the live tempo) ── notes + drums + MIDI snapshot
         │
         ▼
 FrameAdapter ── style[12] + notes[128] + drum[1] at 25 Hz
@@ -36,7 +39,7 @@ RingBuffer (1.6 s) ── AudioPlayer + HeartbeatSynth + AccompanimentSynth
 LayerMixer ── CoreAudio + WAV recorder + metrics/report
 ```
 
-Artifacts per session: `audio.wav`, `score.mid`, `midi_analysis.json`,
+Artifacts per session: `audio.wav`, `score.mid`, `composition.json`,
 `report.json`, `report.md`.
 
 The current desktop calls this pipeline in-process:

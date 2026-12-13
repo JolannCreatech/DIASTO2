@@ -17,6 +17,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import math
+import random
 import threading
 import time
 from collections import deque
@@ -30,14 +31,16 @@ from diastole.audio.mixer import RealtimeLayers
 from diastole.audio.playback import AudioPlayer, RingBuffer, WavRecorder
 from diastole.config import (
     FRAME_SECONDS,
+    ReferenceConfig,
     RuntimeConfig,
     SAMPLE_RATE,
     SAMPLES_PER_FRAME,
 )
 from diastole.generation.engine import MRT2Engine, MockEngine
 from diastole.music.adapter import FrameAdapter
-from diastole.music.arranger import MidiArranger
-from diastole.music.midi_analysis import analyze_midi
+from diastole.music.arranger import Arranger
+from diastole.music.composition import Composition, compose
+from diastole.music.midi_render import summary as render_summary
 from diastole.music.reference import ReferenceMusic
 from diastole.music.styles import (
     STYLE_BY_KEY,
@@ -52,6 +55,28 @@ from diastole.signal.mapping import BpmMapper, MusicalParameters
 from diastole.signal.processing import BpmProcessor, PhysiologicalState
 
 Progress = Callable[[str], None] | None
+
+# Pitched voices that should be reflected in MRT2's note conditioning.  The
+# deterministic percussion is represented by the drum token instead.
+_CONDITIONING_KINDS = {
+    "bass",
+    "ebass",
+    "punchbass",
+    "pad",
+    "sub",
+    "stab",
+    "arp",
+    "shimmer",
+    "lead",
+}
+
+
+def resolve_seed(seed: int | None) -> int:
+    """Return an explicit seed or a fresh random one for this session."""
+
+    if seed is not None:
+        return int(seed)
+    return random.SystemRandom().randrange(1, 2**31 - 1)
 
 
 def _round(value: float, digits: int = 3) -> float:
@@ -172,6 +197,7 @@ class SessionPaths:
     directory: Path
     wav: Path
     midi: Path
+    composition: Path
     report_json: Path
     report_markdown: Path
 
@@ -193,6 +219,8 @@ class Pipeline:
         progress: Progress = None,
     ) -> None:
         self.config = config or RuntimeConfig()
+        self.seed = resolve_seed(self.config.seed)
+        self.config = dataclasses.replace(self.config, seed=self.seed)
         self.progress = progress or (lambda _msg: None)
         self.output_dir = Path(output_dir) if output_dir is not None else self.config.output_dir
         self.session_name = session_name or time.strftime("session_%Y%m%d_%H%M%S")
@@ -200,6 +228,7 @@ class Pipeline:
             directory=self.output_dir / self.session_name,
             wav=self.output_dir / self.session_name / "audio.wav",
             midi=self.output_dir / self.session_name / "score.mid",
+            composition=self.output_dir / self.session_name / "composition.json",
             report_json=self.output_dir / self.session_name / "report.json",
             report_markdown=self.output_dir / self.session_name / "report.md",
         )
@@ -207,27 +236,49 @@ class Pipeline:
 
         self.mock = bool(mock)
         self.use_reference = bool(use_reference)
-        self.reference = reference or ReferenceMusic(self.config.reference)
+        self._active_style: StylePreset | None = style_for_prompt(
+            self.config.reference.text_style
+        )
+        # Compose before anything can ask for a pitch profile or conditioning
+        # audio.  The composition is the single source of truth for the session.
+        self.composition: Composition = compose(
+            self.seed,
+            style=self._active_style or self.config.reference.text_style,
+            bpm=70.0,
+            form_bars=int(self.config.arrangement.form_bars),
+        )
+        if reference is not None:
+            self.reference = reference
+            if getattr(reference, "material", None) is None:
+                reference.set_material(
+                    self.composition.material,
+                    arrangement=self.config.arrangement,
+                )
+        else:
+            self.reference = ReferenceMusic(
+                self.config.reference,
+                material=self.composition.material,
+                arrangement=self.config.arrangement,
+            )
         self.engine = engine if engine is not None else (MockEngine() if mock else MRT2Engine(self.config.engine))
         self.sensor = sensor or SimulatedHeartRateSensor(
             scenario=self.config.scenario,
-            seed=self.config.seed or 0,
+            seed=self.seed,
         )
 
         self.processor = BpmProcessor(self.config.processor)
         self.mapper = BpmMapper(self.config.mapping)
         self.profile = self.reference.pitch_profile()
         self.scheduler = TimelineScheduler(
-            self.config.scheduler, profile=self.profile, seed=self.config.seed
+            self.config.scheduler, profile=self.profile, seed=self.seed
         )
         self.timeline = MusicalTimeline()
         self.cond_timeline = self.timeline
         self.adapter = FrameAdapter(mask_unused_notes=False)
 
-        self.mode = self.config.arrangement.mode
+        self.mode = "composed" if self.config.arrangement.mode == "midi" else self.config.arrangement.mode
         self.legacy = self.mode == "legacy"
-        self.analysis = None
-        self.arranger: MidiArranger | None = None
+        self.arranger: Arranger | None = None
         self.layers: RealtimeLayers | None = None
         # The heartbeat is useful on its own, so build the layer stack whenever
         # it is enabled even if the melodic material still comes from the
@@ -253,9 +304,6 @@ class Pipeline:
         self._audio_time = 0.0
         self._frames = 0
         self._style_prepared = False
-        self._active_style: StylePreset | None = style_for_prompt(
-            self.config.reference.text_style
-        )
         if self.layers is not None:
             self.layers.set_style_preset(self._active_style)
         self._prefill_used = False
@@ -272,31 +320,35 @@ class Pipeline:
 
     # -- preparation ------------------------------------------------------
     def prepare(self) -> None:
+        # The score is written for every mode; the legacy scheduler still drives
+        # the notes through the older probabilistic path.
+        self.paths.composition.write_text(
+            json.dumps(self.composition.as_dict(), indent=2),
+            encoding="utf-8",
+        )
         if not self.legacy:
             try:
-                self.progress("Analysing MIDI transcription...")
-                self.analysis = analyze_midi(
-                    self.config.reference.midi_path,
-                    loop_bars=self.config.arrangement.loop_bars,
+                self.arranger = Arranger(
+                    self.composition.material,
+                    self.config.arrangement,
+                    sample_rate=SAMPLE_RATE,
                 )
-                self.analysis.write(self.paths.directory / "midi_analysis.json")
-                self.reference.set_analysis(self.analysis)
-                self.arranger = MidiArranger(
-                    self.analysis, self.config.arrangement, sample_rate=SAMPLE_RATE
-                )
+                self.arranger.set_style(self._active_style)
                 self.cond_timeline = MusicalTimeline()
+                metrics = self.composition.metrics
                 self.progress(
-                    f"MIDI: {self.analysis.key_name}, loop bars "
-                    f"{self.analysis.loop_start_bar}-"
-                    f"{self.analysis.loop_start_bar + self.analysis.loop_bars}, "
-                    f"{len(self.analysis.theme)} theme notes"
+                    f"Composition: seed {self.seed}, {self.composition.key_name}, "
+                    f"{self.composition.form_bars} bars, "
+                    f"{metrics.get('note_count', 0)} melody notes, "
+                    f"{self.arranger.onsets} arrangement onsets"
                 )
             except Exception as exc:
                 self.progress(
-                    f"MIDI analysis failed, falling back to legacy: "
+                    f"Composition arrangement failed, falling back to legacy: "
                     f"{type(exc).__name__}: {exc}"
                 )
                 self.legacy = True
+                self.mode = "legacy"
                 if self.layers is not None and not self.config.arrangement.heartbeat:
                     self.layers = None
                     self.player.processor = None
@@ -305,11 +357,13 @@ class Pipeline:
             try:
                 self.reference.prepare_style_tokens(progress=self.progress)
                 self._style_prepared = True
-                self.progress(f"Reference style windows: {len(self.reference.style_tokens)}")
+                self.progress(
+                    f"Generated style windows: {len(self.reference.style_tokens)}"
+                )
                 self._prewarm_style_caches()
             except Exception as exc:
                 self._reference_error = f"{type(exc).__name__}: {exc}"
-                self.progress(f"Reference style unavailable, using masked style: {exc}")
+                self.progress(f"Generated style unavailable, using masked style: {exc}")
 
         if self.config.engine.prefill and not self.mock:
             try:
@@ -344,12 +398,22 @@ class Pipeline:
         if not (
             self.use_reference
             and self._style_prepared
-            and self.config.reference.conditioning_source == "midi"
             and self.config.reference.text_style_blend > 0
         ):
             return
         model = None
         audio_embeddings = None
+        pending = [
+            preset
+            for preset in STYLE_PRESETS
+            if preset.prompt != original
+            and not self.reference.style_cache_path_for(preset.prompt).exists()
+        ]
+        if not pending:
+            # Every pad already has a cache for this composition.  Do not load
+            # MusicCoCa just to re-read files: a repeat launch stays light.
+            self.reference.set_text_style(original)
+            return
         try:
             from magenta_rt.musiccoca import MusicCoCa
 
@@ -461,7 +525,7 @@ class Pipeline:
                 self.timeline.add_note(
                     event.time, event.pitch, event.duration, velocity=velocity
                 )
-                if event.kind in ("bass", "pad", "ebass", "sub", "stab"):
+                if event.kind in _CONDITIONING_KINDS:
                     self.cond_timeline.add_note(
                         event.time, event.pitch, event.duration, velocity=velocity
                     )
@@ -635,10 +699,7 @@ class Pipeline:
                 reference=dataclasses.replace(self.config.reference, text_style=prompt),
             )
 
-        text_conditioning = (
-            self.config.reference.conditioning_source == "midi"
-            and self.config.reference.text_style_blend > 0
-        )
+        text_conditioning = self.config.reference.text_style_blend > 0
         if self._style_prepared and text_conditioning:
             try:
                 self.reference.activate_style(prompt, progress=self.progress)
@@ -841,47 +902,40 @@ class Pipeline:
             return {"exists": self.paths.wav.exists(), "error": str(exc)}
 
     def _arrangement_report(self) -> dict:
-        from diastole.music.midi_render import summary as render_summary
-
+        composition = self.composition
         report: dict = {
             "mode": self.mode,
             "heartbeat": bool(self.config.arrangement.heartbeat),
             "texture": self.config.arrangement.texture,
             "percussion": bool(self.config.arrangement.percussion),
             "half_time": bool(self.config.arrangement.half_time),
-            "loop_start_bar": None,
-            "loop_bars": int(self.config.arrangement.loop_bars),
+            "seed": int(self.seed),
+            "key": composition.key_name,
+            "key_tonic": int(composition.key_tonic),
+            "key_mode": composition.key_mode,
+            "scale_pcs": [int(pc) for pc in composition.scale_pcs],
+            "form_bars": int(composition.form_bars),
+            "form_beats": _round(composition.form_beats, 3),
+            "chords": [chord.as_dict() for chord in composition.chords],
+            "phrases": [
+                {
+                    "index": phrase.index,
+                    "label": phrase.label,
+                    "transform": phrase.transform,
+                    "bars": phrase.bars,
+                    "notes": len(phrase.notes),
+                }
+                for phrase in composition.phrases
+            ],
+            "melody": dict(composition.metrics),
+            "render": render_summary(composition.material),
             "layers": self.layers.stats() if self.layers is not None else None,
         }
-        if self.analysis is not None:
-            report.update(
-                {
-                    "key": self.analysis.key_name,
-                    "key_confidence": round(self.analysis.key_confidence, 4),
-                    "bpm": round(self.analysis.bpm, 3),
-                    "loop_start_bar": int(self.analysis.loop_start_bar),
-                    "chords": [
-                        {
-                            "start_beat": round(c.start_beat, 2),
-                            "end_beat": round(c.end_beat, 2),
-                            "symbol": c.symbol,
-                            "confidence": round(c.confidence, 3),
-                        }
-                        for c in self.analysis.chords
-                        if c.end_beat > self.analysis.loop_start_beat
-                        and c.start_beat
-                        < self.analysis.loop_start_beat + self.analysis.loop_length_beats
-                    ],
-                    "theme_notes": len(self.analysis.theme),
-                    "diagnostics": self.analysis.issues,
-                    "stats": self.analysis.stats,
-                    "render": render_summary(self.analysis),
-                }
-            )
         if self.arranger is not None:
             report["arranger"] = {
                 "beat": round(self.arranger.beat, 3),
                 "loop_beats": round(self.arranger.loop_beats, 3),
+                "form_bars": int(self.arranger.form_bars),
                 "onsets": len(self.arranger._onsets),
             }
         return report
@@ -942,6 +996,9 @@ class Pipeline:
                 "audio_seconds": _round(self._audio_time, 3),
                 "frames": self._frames,
                 "mock": self.mock,
+                "seed": int(self.seed),
+                "key": self.composition.key_name,
+                "form_bars": int(self.composition.form_bars),
                 "style": (
                     self._active_style.label if self._active_style is not None else None
                 ),
@@ -969,6 +1026,7 @@ class Pipeline:
                 "directory": str(self.paths.directory),
                 "wav": str(self.paths.wav),
                 "midi": str(self.paths.midi),
+                "composition": str(self.paths.composition),
                 "report_json": str(self.paths.report_json),
                 "report_markdown": str(self.paths.report_markdown),
             },
@@ -1062,13 +1120,32 @@ class Pipeline:
         mus = report["musical"]
         val = report["validation"]
         pre = report["prefill"]
+        comp = report["arrangement"]
+        melody = comp.get("melody", {})
         return f"""# DIASTOLE session report
 
 - Session: `{report['session']['name']}`
 - Audio: **{report['session']['audio_seconds']} s**, {report['session']['frames']} frames
 - Model: `{report['engine'].get('model_size')}` (mock: {report['session']['mock']})
-- Reference style windows: {pre['style_windows']}; SpectroStream prefill: {pre['used']} ({pre['seconds']} s compute, {pre['load_seconds']} s cache load, cache hit: {pre['cache_hit']})
+- Composition: seed `{report['session']['seed']}`, {report['session']['key']}, {report['session']['form_bars']} bars ({melody.get('note_count', 0)} notes, {melody.get('phrase_count', 0)} phrases)
+- Generated style windows: {pre['style_windows']}; SpectroStream prefill: {pre['used']} ({pre['seconds']} s compute, {pre['load_seconds']} s cache load, cache hit: {pre['cache_hit']})
 - Playback: {report['playback']['mode']} (audible: {report['playback']['audible']}, frames played: {report['playback']['frames_played']})
+
+## Composed melody
+
+| Metric | Value |
+|---|---|
+| Seed | {report['session']['seed']} |
+| Key | {report['session']['key']} |
+| Form | {report['session']['form_bars']} bars |
+| Notes | {melody.get('note_count', 0)} |
+| Phrases | {melody.get('phrase_count', 0)} |
+| Strong-beat chord tones | {melody.get('strong_beat_chord_tone_ratio', 0.0)} |
+| Scale conformity | {melody.get('scale_conformity', 0.0)} |
+| Largest leap | {melody.get('max_leap', 0)} semitones |
+| Phrase similarity (mean / max) | {melody.get('phrase_similarity_mean', 0.0)} / {melody.get('phrase_similarity_max', 0.0)} |
+| Identical consecutive phrases | {melody.get('identical_consecutive_phrases', 0)} |
+| Motif returns | {melody.get('motif_returns', 0)} |
 
 ## Measured performance
 
@@ -1112,5 +1189,5 @@ class Pipeline:
 - MIDI written: **{val['midi_written']}**
 - Continuous frames: **{val['continuous_frames']}**
 
-Files: `{report['paths']['wav']}`, `{report['paths']['midi']}`, `{report['paths']['report_json']}`
+Files: `{report['paths']['wav']}`, `{report['paths']['midi']}`, `{report['paths']['composition']}`, `{report['paths']['report_json']}`
 """

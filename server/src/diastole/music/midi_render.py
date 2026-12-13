@@ -1,20 +1,14 @@
-"""Instrumental rendering of the MIDI-derived musical material.
+"""Deterministic instrumental rendering of the session composition.
 
-The transcription is not a score, so this module does not try to reproduce it
-literally.  It renders a *clean electronic arrangement* from the analysed loop
-(layered drums, deep and punch bass, chord stabs, sub pad, arpeggio and
-shimmer) with a small self-contained numpy synth.  The result is used for two
-things:
+The module keeps its historical name because the offline renderer and the live
+arranger share one voice bank, but the input is now the session's procedural
+:class:`~diastole.music.material.LoopMaterial`, not the reference transcription.
 
-1. conditioning: MusicCoCa style tokens and the SpectroStream prefill are
-   derived from an instrumental rendering instead of the vocal-heavy MP3;
-2. validation: the rendered loop can be auditioned on its own, and it is the
-   musical reference the live arrangement follows.
-
-The same deterministic eight-bar pattern function (``electronic_pattern``)
-drives both this render and the live arranger, so the model hears the same
-groove the listener does.  No FluidSynth or SoundFont is required.  Everything
-is deterministic.
+The same deterministic pattern function drives both this render and the live
+arranger, so the model hears the same groove the listener does.  The render is
+also the audio that MusicCoCa and SpectroStream condition on, so replacing the
+melody never breaks the MRT2 path.  No FluidSynth or SoundFont is required and
+everything is deterministic for a given material and configuration.
 """
 
 from __future__ import annotations
@@ -29,65 +23,8 @@ from scipy.signal import fftconvolve
 
 from diastole import config as cfg
 from diastole.config import ArrangementConfig
-from diastole.music.midi_analysis import (
-    ChordEvent,
-    MidiAnalysis,
-    ThemeNote,
-    pc_name,
-)
-
-
-@dataclasses.dataclass(frozen=True)
-class LoopMaterial:
-    """Loop-relative musical material used by the renderer and the arranger."""
-
-    loop_start_beat: float
-    loop_length_beats: float
-    bpm: float
-    chords: tuple[ChordEvent, ...]
-    theme: tuple[ThemeNote, ...]
-
-    @property
-    def loop_seconds(self) -> float:
-        return self.loop_length_beats * 60.0 / max(1.0, self.bpm)
-
-
-@dataclasses.dataclass(frozen=True)
-class HarmonyChord:
-    """A composed chord for the dark-minor mode.
-
-    The analysed transcription only yields major/minor/dim triads.  The
-    iteration-5 reharmonisation needs sevenths and ninths, so it carries its own
-    pitch-class set instead of pretending to be a detected :class:`ChordEvent`.
-    """
-
-    symbol: str
-    root: int
-    bass_pitch: int
-    pitch_classes: tuple[int, ...]
-
-    def __str__(self) -> str:
-        return self.symbol
-
-
-def loop_material(analysis: MidiAnalysis) -> LoopMaterial:
-    start = analysis.loop_start_beat
-    end = analysis.loop_end_beat
-    chords = tuple(
-        c for c in analysis.chords if c.end_beat > start and c.start_beat < end
-    )
-    theme = tuple(
-        t
-        for t in analysis.theme
-        if start <= t.beat < end
-    )
-    return LoopMaterial(
-        loop_start_beat=start,
-        loop_length_beats=analysis.loop_length_beats,
-        bpm=analysis.bpm,
-        chords=chords,
-        theme=theme,
-    )
+from diastole.music.material import HarmonyChord, LoopMaterial, pc_name
+from diastole.music.styles import StylePreset
 
 
 # ---------------------------------------------------------------------------
@@ -201,8 +138,8 @@ def _electronic_bass_voice(pitch: int, n: int, sr: int, velocity: float) -> np.n
 def _soften(x: np.ndarray, sr: int, cutoff_hz: float) -> np.ndarray:
     """One-pole low-pass used to darken short synth voices.
 
-    The stabs and arpeggio were the brightest elements in the iteration-4 mix
-    and carried most of the "playful" character.  Filtering the voice itself
+    The stabs and arpeggio are the brightest elements of the electronic mix and
+    would otherwise carry a "playful" character.  Filtering the voice itself
     (rather than the whole bus) keeps the percussion crisp while making the
     harmony sit further back and darker.
     """
@@ -495,7 +432,7 @@ def _add(buffer: np.ndarray, signal: np.ndarray, start: int) -> None:
     buffer[start:end] += signal[: end - start]
 
 
-def _chord_voicing(chord: ChordEvent | HarmonyChord, center: int = 60) -> list[int]:
+def _chord_voicing(chord: HarmonyChord, center: int = 60) -> list[int]:
     """Spread the chord tones around ``center`` without muddiness.
 
     Triads from the analysis keep the original compact voicing.  The composed
@@ -535,7 +472,7 @@ def _pitch_near(pc: int, center: int) -> int:
 
 
 # Public helpers reused by the live arranger.
-def chord_voicing(chord: ChordEvent | HarmonyChord, center: int = 60) -> list[int]:
+def chord_voicing(chord: HarmonyChord, center: int = 60) -> list[int]:
     return _chord_voicing(chord, center)
 
 
@@ -543,82 +480,14 @@ def pitch_near(pc: int, center: int) -> int:
     return _pitch_near(pc, center)
 
 
-def house_progression(material: LoopMaterial, bars: int = 4) -> list[ChordEvent]:
-    """Return a short, stable bar-level progression from the analysed loop.
-
-    Consecutive identical bars are collapsed, so the noisy transcription yields
-    a hypnotic cycle (for the selected loop this is Eb - Ab - Bb - Eb) instead
-    of a new harmonic idea every bar.  The result is deterministic.
-    """
-
-    bpb = 4
-    n_bars = max(1, int(material.loop_length_beats // bpb))
-    progression: list[ChordEvent] = []
-    for bar in range(n_bars):
-        beat = material.loop_start_beat + bar * bpb
-        chord = None
-        for candidate in material.chords:
-            if candidate.start_beat <= beat < candidate.end_beat:
-                chord = candidate
-                break
-        if chord is None:
-            continue
-        if progression and progression[-1].symbol == chord.symbol:
-            continue
-        progression.append(chord)
-        if len(progression) >= bars:
-            break
-    if not progression:
-        return []
-    while len(progression) < bars:
-        progression.append(progression[len(progression) % len(progression)])
-    return progression[:bars]
-
-
-def dark_minor_progression() -> list[HarmonyChord]:
-    """Original eight-bar C-minor progression for the dark-minor mode.
-
-    This is deliberately *not* a transposition of the analysed Eb-major loop.
-    The cycle is written in the relative minor with extended, non-triadic
-    colours:
-
-    ``Cm9 - Abmaj7 - Fm9 - G7b9 - Cm9 - Abmaj7 - Dbmaj7 - G7b9``
-
-    The ``G7b9`` dominant supplies the harmonic-minor tension that pulls back to
-    Cm, and the ``Dbmaj7`` (flat-II) at bar 7 opens a darker, more mysterious
-    colour than another diatonic repeat.  Roots and voicings are kept low so the
-    result is introspective rather than bright.
-    """
-
-    # pitch classes are ordered from the root upwards; the voicing helper
-    # stacks them in that order.
-    return [
-        HarmonyChord("Cm9", 0, 36, (0, 3, 7, 10, 2)),
-        HarmonyChord("Abmaj7", 8, 44, (8, 0, 3, 7)),
-        HarmonyChord("Fm9", 5, 41, (5, 8, 0, 3, 7)),
-        HarmonyChord("G7b9", 7, 43, (7, 11, 2, 5, 8)),
-        HarmonyChord("Cm9", 0, 36, (0, 3, 7, 10, 2)),
-        HarmonyChord("Abmaj7", 8, 44, (8, 0, 3, 7)),
-        HarmonyChord("Dbmaj7", 1, 37, (1, 5, 8, 0)),
-        HarmonyChord("G7b9", 7, 43, (7, 11, 2, 5, 8)),
-    ]
-
-
-def harmony_progression(
-    material: LoopMaterial,
-    config: ArrangementConfig,
-    bars: int = 4,
-) -> list[ChordEvent | HarmonyChord]:
-    """Choose the bar-level progression for the current harmonic mode."""
-
-    if config.harmonic_mode == "dark_minor":
-        return dark_minor_progression()
-    return house_progression(material, bars=bars)
+# ---------------------------------------------------------------------------
+# Groove construction
+# ---------------------------------------------------------------------------
 
 
 @dataclasses.dataclass(frozen=True)
 class GrooveOnset:
-    """One beat-relative onset in the deterministic electronic groove."""
+    """One beat-relative onset in the deterministic pattern."""
 
     beat: float
     kind: str
@@ -635,7 +504,7 @@ def _energy_stage(phrase_bar: int) -> int:
 
 def _bar_groove(
     bar: int,
-    chord: ChordEvent | HarmonyChord,
+    chord: HarmonyChord,
     config: ArrangementConfig,
     *,
     phrase_bar: int,
@@ -646,7 +515,7 @@ def _bar_groove(
 
     The core backbeat is present from the first bar.  Extra 16ths, ghost
     snares, open hats, arpeggios, toms and a phrase-end fill are layered in as
-    the eight-bar phrase develops, so the loop does not restart at the same
+    the eight-bar phrase develops, so the form does not restart at the same
     density every time.
     """
 
@@ -667,7 +536,7 @@ def _bar_groove(
     if config.enable_bass:
         root = (
             int(chord.bass_pitch)
-            if getattr(chord, "bass_pitch", None) is not None
+            if chord.bass_pitch is not None
             else _pitch_near(chord.root, 38)
         )
         fifth = _pitch_near((chord.root + 7) % 12, root + 7)
@@ -713,10 +582,6 @@ def _bar_groove(
                 )
 
     # -- chord stabs and arpeggio ---------------------------------------
-    # The bright, bouncy stab/arp layer was the strongest "video-game" cue.
-    # It keeps its syncopated rhythm (the groove's identity), but the voicing is
-    # lower, the notes longer and much quieter, and the voices themselves are
-    # filtered, so it colours the harmony instead of acting as a hook.
     if config.enable_pad:
         if half:
             steps = (1.5, 3.5) if stage < 2 else (1.0, 2.5, 3.5)
@@ -887,14 +752,74 @@ def _bar_groove(
     return onsets
 
 
-def electronic_pattern(
+def _acoustic_bar(
+    bar: int,
+    chord: HarmonyChord,
+    config: ArrangementConfig,
+) -> list[GrooveOnset]:
+    """One bar of the acoustic texture: bass, pad and no drums."""
+
+    bar_beat = float(bar * 4)
+    onsets: list[GrooveOnset] = []
+    if config.enable_pad:
+        for pitch in _chord_voicing(chord, center=60):
+            onsets.append(
+                GrooveOnset(bar_beat, "pad", pitch, 4.0, int(40 + 40 * config.pad_density))
+            )
+    if config.enable_bass:
+        root = (
+            int(chord.bass_pitch)
+            if chord.bass_pitch is not None
+            else _pitch_near(chord.root, 38)
+        )
+        pulse = max(1.0, float(config.harmonic_rhythm_beats))
+        steps = max(1, int(round(4.0 / pulse)))
+        for step in range(steps):
+            pitch = root
+            if step % 2 == 1:
+                pitch = _pitch_near((chord.root + 7) % 12, root + 7)
+            onsets.append(
+                GrooveOnset(
+                    bar_beat + step * pulse,
+                    "bass",
+                    pitch,
+                    pulse * 0.95,
+                    104 if step == 0 else 86,
+                )
+            )
+    return onsets
+
+
+def _lead_onsets(material: LoopMaterial, bars: int) -> list[GrooveOnset]:
+    """The composed lead, repeated only if the render outlasts the form."""
+
+    onsets: list[GrooveOnset] = []
+    form_beats = max(1.0, float(material.loop_length_beats))
+    limit = float(bars) * 4.0
+    for note in material.theme:
+        beat = float(note.beat)
+        while beat < limit:
+            onsets.append(
+                GrooveOnset(
+                    beat,
+                    "lead",
+                    int(note.pitch),
+                    max(0.05, float(note.duration_beats)),
+                    int(note.velocity),
+                )
+            )
+            beat += form_beats
+    return onsets
+
+
+def arrangement_pattern(
     material: LoopMaterial,
     config: ArrangementConfig | None = None,
     *,
     bars: int,
     include_kick: bool = False,
 ) -> list[GrooveOnset]:
-    """Return the shared electronic groove for the renderer and live arranger.
+    """Return the shared pattern for the renderer and the live arranger.
 
     Using one pattern function keeps the conditioning audio and the live
     accompaniment in the same genre and rhythm.  ``include_kick`` is only used
@@ -902,26 +827,50 @@ def electronic_pattern(
     """
 
     config = config or ArrangementConfig()
-    progression = harmony_progression(material, config, bars=4)
-    if not progression:
-        return []
     onsets: list[GrooveOnset] = []
     for bar in range(max(0, int(bars))):
-        chord = progression[bar % len(progression)]
-        phrase_bar = bar % 8
-        variation = (bar // 8) % 2
-        onsets.extend(
-            _bar_groove(
-                bar,
-                chord,
-                config,
-                phrase_bar=phrase_bar,
-                variation=variation,
-                include_kick=include_kick,
+        chord = material.chord_at_beat(float(bar * 4))
+        if chord is None:
+            continue
+        if config.texture == "acoustic":
+            onsets.extend(_acoustic_bar(bar, chord, config))
+        else:
+            onsets.extend(
+                _bar_groove(
+                    bar,
+                    chord,
+                    config,
+                    phrase_bar=bar % 8,
+                    variation=(bar // 8) % 2,
+                    include_kick=include_kick,
+                )
             )
-        )
-    onsets.sort(key=lambda o: (o.beat, o.kind, o.pitch))
+    if config.enable_melody:
+        onsets.extend(_lead_onsets(material, bars))
+    onsets.sort(key=lambda onset: (onset.beat, onset.kind, onset.pitch))
     return onsets
+
+
+def electronic_pattern(
+    material: LoopMaterial,
+    config: ArrangementConfig | None = None,
+    *,
+    bars: int,
+    include_kick: bool = False,
+) -> list[GrooveOnset]:
+    """Backward-compatible name for the shared electronic pattern."""
+
+    config = config or ArrangementConfig()
+    if config.texture != "electronic":
+        config = dataclasses.replace(config, texture="electronic")
+    return arrangement_pattern(
+        material, config, bars=bars, include_kick=include_kick
+    )
+
+
+# ---------------------------------------------------------------------------
+# Arrangement rendering
+# ---------------------------------------------------------------------------
 
 
 def _reverb(x: np.ndarray, sr: int, decay: float, mix: float, seed: int = 0) -> np.ndarray:
@@ -941,11 +890,6 @@ def _reverb(x: np.ndarray, sr: int, decay: float, mix: float, seed: int = 0) -> 
     ir = np.stack(irs, axis=1)
     wet = fftconvolve(x, ir, mode="full", axes=0)[: x.shape[0]]
     return ((1.0 - mix) * x + mix * wet).astype(np.float32)
-
-
-# ---------------------------------------------------------------------------
-# Arrangement rendering
-# ---------------------------------------------------------------------------
 
 
 def render_voice(
@@ -1035,171 +979,68 @@ def render_voice(
 
 
 def render_arrangement(
-    analysis: MidiAnalysis,
+    material: LoopMaterial,
     *,
     seconds: float,
     sample_rate: int = cfg.SAMPLE_RATE,
     config: ArrangementConfig | None = None,
     reverb_mix: float = 0.16,
     seed: int = 0,
+    timbre: StylePreset | None = None,
 ) -> np.ndarray:
-    """Render the analysed loop as stereo float32 audio.
+    """Render the composed form as stereo float32 audio.
 
-    ``config.texture == "acoustic"`` keeps the iteration-2 bass/pad/lead
-    rendering.  ``"electronic"`` renders the shared eight-bar electronic
-    pattern (layered snare/clap backbeat, hats, shaker, toms, deep and punch
-    bass, stabs, sub pad, arpeggio and shimmer).  The live arranger omits the
+    ``config.texture == "acoustic"`` keeps a bass/pad/lead rendering.
+    ``"electronic"`` renders the shared electronic pattern (layered
+    snare/clap backbeat, hats, shaker, toms, deep and punch bass, stabs, sub
+    pad, arpeggio, shimmer) plus the composed lead.  The live arranger omits the
     kick; this render includes it so the conditioning model hears a complete
-    electronic drum pattern.  This render is also what conditions MRT2, so the
-    model hears the intended genre.
+    electronic drum pattern.
     """
 
     config = config or ArrangementConfig()
-    if config.texture == "electronic":
-        return _render_electronic(
-            analysis,
-            seconds=seconds,
-            sample_rate=sample_rate,
-            config=config,
-            reverb_mix=min(reverb_mix, 0.07),
-            seed=seed,
-        )
-    return _render_acoustic(
-        analysis,
-        seconds=seconds,
-        sample_rate=sample_rate,
-        config=config,
-        reverb_mix=reverb_mix,
-        seed=seed,
-    )
-
-
-def _render_acoustic(
-    analysis: MidiAnalysis,
-    *,
-    seconds: float,
-    sample_rate: int,
-    config: ArrangementConfig,
-    reverb_mix: float,
-    seed: int,
-) -> np.ndarray:
-    material = loop_material(analysis)
-    spb = 60.0 / max(1.0, material.bpm)
-    loop_beats = max(1.0, material.loop_length_beats)
-    loop_seconds = loop_beats * spb
-    n = max(1, int(round(float(seconds) * sample_rate)))
-    iterations = max(1, int(math.ceil(float(seconds) / max(1e-6, loop_seconds))))
-
-    bass = np.zeros(n, dtype=np.float32)
-    pad = np.zeros(n, dtype=np.float32)
-    lead = np.zeros(n, dtype=np.float32)
-
-    for iteration in range(iterations):
-        base_beat = iteration * loop_beats
-        for chord in material.chords:
-            rel_start = max(chord.start_beat, material.loop_start_beat)
-            rel_end = min(chord.end_beat, material.loop_start_beat + loop_beats)
-            if rel_end <= rel_start:
-                continue
-            start_beat = base_beat + (rel_start - material.loop_start_beat)
-            duration_beats = rel_end - rel_start
-            start = int(round(start_beat * spb * sample_rate))
-            if start >= n:
-                continue
-
-            # Bass: retrigger on each harmonic-rhythm unit for movement.
-            pulse = max(1, int(config.harmonic_rhythm_beats))
-            if config.enable_bass and chord.bass_pitch is not None:
-                steps = max(1, int(math.ceil(duration_beats / pulse)))
-                for step in range(steps):
-                    pitch = int(chord.bass_pitch)
-                    if step > 0 and step % 2 == 1:
-                        pitch = _pitch_near(
-                            (chord.root + 7) % 12, int(chord.bass_pitch) + 7
-                        )
-                    seg_start = start + int(round(step * pulse * spb * sample_rate))
-                    seg_beats = min(pulse, duration_beats - step * pulse)
-                    if seg_beats <= 0:
-                        continue
-                    length = int(round(seg_beats * spb * sample_rate * 0.98))
-                    velocity = 0.95 if step == 0 else 0.72
-                    _add(bass, _bass_voice(pitch, length, sample_rate, velocity), seg_start)
-
-            if config.enable_pad:
-                length = int(round(max(0.1, duration_beats * spb) * sample_rate))
-                for pitch in _chord_voicing(chord):
-                    _add(
-                        pad,
-                        _pad_voice(pitch, length, sample_rate, config.pad_density),
-                        start,
-                    )
-
-        if config.enable_melody:
-            for note in material.theme:
-                rel = note.beat - material.loop_start_beat
-                if rel < 0 or rel >= loop_beats:
-                    continue
-                start_beat = base_beat + rel
-                start = int(round(start_beat * spb * sample_rate))
-                if start >= n:
-                    continue
-                length = int(
-                    round(max(0.08, note.duration_beats * spb * 0.98) * sample_rate)
-                )
-                velocity = (note.velocity / 127.0) * config.melody_density
-                _add(lead, _lead_voice(note.pitch, length, sample_rate, velocity), start)
-
-    mix = (bass * 0.95 + pad * 0.85 + lead * 0.75).astype(np.float32)
-    stereo = np.stack([mix, mix], axis=1)
-    stereo = _reverb(stereo, sample_rate, decay=1.8, mix=reverb_mix, seed=seed)
-    return _finalise(stereo, sample_rate)
-
-
-def _render_electronic(
-    analysis: MidiAnalysis,
-    *,
-    seconds: float,
-    sample_rate: int,
-    config: ArrangementConfig,
-    reverb_mix: float,
-    seed: int,
-) -> np.ndarray:
-    material = loop_material(analysis)
-    progression = harmony_progression(material, config, bars=4)
-    if not progression:
-        return _render_acoustic(
-            analysis,
-            seconds=seconds,
-            sample_rate=sample_rate,
-            config=config,
-            reverb_mix=reverb_mix,
-            seed=seed,
-        )
-
-    spb = 60.0 / max(1.0, material.bpm)
+    spb = 60.0 / max(1.0, float(material.bpm))
     bar_seconds = 4.0 * spb
     n = max(1, int(round(float(seconds) * sample_rate)))
     bars = max(1, int(math.ceil(float(seconds) / max(1e-6, bar_seconds))) + 1)
-    pattern = electronic_pattern(
+    pattern = arrangement_pattern(
         material, config, bars=bars, include_kick=config.percussion
     )
+    if not pattern:
+        return np.zeros((n, 2), dtype=np.float32)
 
-    # Separate stems make the balance explicit and easy to revise.
-    stem_gain = {
-        "ebass": 0.82,
-        "punchbass": 0.48,
-        "stab": 0.24,
-        "sub": 0.30,
-        "shimmer": 0.08,
-        "arp": 0.10,
-        "kick": 0.55,
-        "snare": 0.88,
-        "clap": 0.68,
-        "hat": 0.34,
-        "openhat": 0.38,
-        "shaker": 0.24,
-        "tom": 0.62,
-    }
+    if config.texture == "acoustic":
+        stem_gain = {
+            "bass": 0.95,
+            "pad": 0.85,
+            "lead": 0.75,
+        }
+        decay = 1.8
+        reverb_mix = float(reverb_mix)
+    else:
+        # Separate stems make the balance explicit and easy to revise.
+        stem_gain = {
+            "ebass": 0.82,
+            "punchbass": 0.48,
+            "stab": 0.24,
+            "sub": 0.30,
+            "shimmer": 0.08,
+            "arp": 0.10,
+            "lead": 0.34,
+            "kick": 0.55,
+            "snare": 0.88,
+            "clap": 0.68,
+            "hat": 0.34,
+            "openhat": 0.38,
+            "shaker": 0.24,
+            "tom": 0.62,
+        }
+        decay = 0.9
+        # A shorter conditioning tail stops the model from learning a
+        # continuous noisy wash at the end of every event; the live atmosphere
+        # comes from MRT2 itself, not from this offline render's reverb.
+        reverb_mix = min(float(reverb_mix), 0.07)
+
     stems = {kind: np.zeros(n, dtype=np.float32) for kind in stem_gain}
     for onset in pattern:
         if onset.kind not in stems:
@@ -1216,6 +1057,7 @@ def _render_electronic(
                 duration,
                 onset.velocity / 127.0,
                 sample_rate,
+                timbre=timbre,
             ),
             start,
         )
@@ -1224,10 +1066,7 @@ def _render_electronic(
     for kind, gain in stem_gain.items():
         mix += stems[kind] * gain
     stereo = np.stack([mix, mix], axis=1)
-    # A shorter conditioning tail stops the model from learning a continuous
-    # noisy wash at the end of every event; the live atmosphere comes from MRT2
-    # itself, not from this offline render's reverb.
-    stereo = _reverb(stereo, sample_rate, decay=0.9, mix=reverb_mix, seed=seed)
+    stereo = _reverb(stereo, sample_rate, decay=decay, mix=reverb_mix, seed=seed)
     return _finalise(stereo, sample_rate)
 
 
@@ -1247,48 +1086,45 @@ def _finalise(stereo: np.ndarray, sample_rate: int) -> np.ndarray:
 
 
 def render_cache_path(
-    analysis: MidiAnalysis,
+    material: LoopMaterial,
     *,
     seconds: float,
     sample_rate: int = cfg.SAMPLE_RATE,
     config: ArrangementConfig | None = None,
     directory: str | Path | None = None,
+    timbre: StylePreset | None = None,
 ) -> Path:
     config = config or ArrangementConfig()
-    directory = Path(directory or (cfg.DEFAULT_CACHE_DIR / "reference"))
-    material = loop_material(analysis)
+    directory = Path(directory or (cfg.DEFAULT_CACHE_DIR / "composition"))
     digest = hashlib.sha1()
     for part in (
-        analysis.source,
-        round(float(analysis.duration_seconds), 3),
-        int(analysis.loop_start_bar),
-        int(analysis.loop_bars),
-        round(float(material.loop_length_beats), 3),
+        material.cache_key(),
         round(float(seconds), 3),
         int(sample_rate),
         config.mode,
         config.texture,
-        config.harmonic_mode,
-        cfg.MIDI_RENDER_VERSION,
+        cfg.COMPOSITION_RENDER_VERSION,
         int(config.percussion),
         int(config.enable_bass),
         int(config.enable_pad),
         int(config.enable_melody),
         config.harmonic_rhythm_beats,
         int(config.half_time),
+        timbre.key if timbre is not None else "default",
     ):
         digest.update(str(part).encode("utf-8"))
         digest.update(b"\x00")
-    return directory / f"midi_render_{digest.hexdigest()[:16]}.wav"
+    return directory / f"composition_render_{digest.hexdigest()[:16]}.wav"
 
 
 def load_or_render(
-    analysis: MidiAnalysis,
+    material: LoopMaterial,
     *,
     seconds: float = 48.0,
     sample_rate: int = cfg.SAMPLE_RATE,
     config: ArrangementConfig | None = None,
     directory: str | Path | None = None,
+    timbre: StylePreset | None = None,
     force: bool = False,
     progress: callable | None = None,
 ) -> tuple[np.ndarray, Path]:
@@ -1297,25 +1133,28 @@ def load_or_render(
     import soundfile as sf
 
     path = render_cache_path(
-        analysis,
+        material,
         seconds=seconds,
         sample_rate=sample_rate,
         config=config,
         directory=directory,
+        timbre=timbre,
     )
     if path.exists() and not force:
         data, sr = sf.read(str(path), dtype="float32", always_2d=True)
-        if data.shape[1] == 1:
-            data = np.concatenate([data, data], axis=1)
         if int(sr) == int(sample_rate):
-            return np.ascontiguousarray(data, dtype=np.float32), path
+            if data.shape[1] == 1:
+                data = np.concatenate([data, data], axis=1)
+            if data.shape[1] >= 2:
+                return np.ascontiguousarray(data[:, :2], dtype=np.float32), path
     if progress:
-        progress("Rendering instrumental MIDI loop (first run only)...")
+        progress("Rendering the generated composition (first run only)...")
     audio = render_arrangement(
-        analysis,
+        material,
         seconds=seconds,
         sample_rate=sample_rate,
         config=config,
+        timbre=timbre,
     )
     path.parent.mkdir(parents=True, exist_ok=True)
     sf.write(str(path), audio, int(sample_rate), subtype="PCM_16")
@@ -1324,23 +1163,19 @@ def load_or_render(
     return audio, path
 
 
-def summary(analysis: MidiAnalysis) -> dict:
-    material = loop_material(analysis)
+def summary(material: LoopMaterial) -> dict:
+    """Compact, JSON-safe description of the generated material."""
+
     return {
-        "loop_start_beat": round(material.loop_start_beat, 3),
-        "loop_length_beats": round(material.loop_length_beats, 3),
-        "loop_seconds": round(material.loop_seconds, 3),
-        "loop_chords": [
-            {
-                "start": round(max(c.start_beat, material.loop_start_beat), 3),
-                "end": round(min(c.end_beat, material.loop_start_beat + material.loop_length_beats), 3),
-                "symbol": c.symbol,
-                "root": pc_name(c.root),
-                "confidence": round(c.confidence, 3),
-            }
-            for c in material.chords
-            if c.end_beat > material.loop_start_beat
-            and c.start_beat < material.loop_start_beat + material.loop_length_beats
-        ],
+        "seed": int(material.seed),
+        "style": material.style,
+        "key": material.key_name,
+        "form_bars": int(material.form_bars),
+        "form_beats": round(float(material.loop_length_beats), 3),
+        "form_seconds": round(material.loop_seconds, 3),
+        "chord_count": len(material.chords),
+        "chords": [chord.as_dict() for chord in material.chords[:16]],
+        "phrase_count": len(material.sections),
         "theme_notes": len(material.theme),
+        "register": [int(material.register_low), int(material.register_high)],
     }

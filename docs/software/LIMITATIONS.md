@@ -5,9 +5,9 @@ limits of the current implementation.
 
 ## Sensing
 
-- Only the **simulated** heart-rate source is implemented. The `HeartRateSensor`
-  ABC is ready for BLE/serial/OpenSignals devices, but no real device adapter or
-  hardware validation exists.
+- The simulated source and a Garmin BLE heart-rate client are implemented. No
+  other device adapter exists, and there is no hardware validation of signal
+  quality or strap-specific behaviour.
 - The simulator is physiologically plausible (OU jitter, RSA, scenarios), not a
   validated model of any person.
 - Sensor dropout keeps the last BPM and marks the state invalid; the music keeps
@@ -25,40 +25,42 @@ limits of the current implementation.
   2.23 vs 0.05 drum-active frames/s in the final demo),
   but "high BPM sounds faster/more energetic" is an indirect, model-dependent
   effect, not a guarantee.
-- The legacy scheduler uses a fixed 16th-note grid and a fixed pitch-class
-  profile from one MIDI transcription. The default `midi`/`hybrid` modes now
-  follow the analysed 16-bar loop's chord changes, but the loop itself is fixed
-  and repeats every 32 s; it does not follow the whole song form.
+- The legacy scheduler (`--mode legacy`) still uses a fixed 16th-note grid and
+  an older pitch-class profile. The default `composed`/`hybrid` modes use the
+  session score instead; the legacy path is kept as a fallback and comparison,
+  not as the main musical engine.
 - High energy shortens note durations, so the mean number of *overlapping* notes
   can be lower at high BPM even though onsets are much more frequent. Event rate
   is the meaningful response metric.
 
-## Iteration-2/3 musical layers
+## Composed score and musical layers
 
-- The MIDI is a **Basic Pitch transcription**, not a score. It merges vocals and
-  accompaniment into one track; there is no verified vocal/instrumental split.
-  116 of 761 notes are non-diatonic and the upper voice is noisy. The extracted
-  theme is a cleaned best effort, not a faithful melody.
-- Harmonic analysis uses a diatonic-triad vocabulary. It will mislabel borrowed
-  chords, inversions and short passing harmony. Low-confidence chords
-  (~0.50) are treated as passing material.
-- The selected loop (bars 44–59, Eb–Ab–Bb–Eb) is 32 s long and repeats. Longer
-  sessions will sound cyclical unless a future version switches loops. The
-  electronic texture further collapses the loop to a **four-bar harmony cycle**
-  (Eb–Ab–Bb–Eb) repeated four times, which is deliberately hypnotic but still
-  repetitive. The groove itself is an eight-bar phrase with staged layering, so
-  the rhythm evolves even while the harmony cycles.
+- The score is **rule-based, not a learned composition model**. The seed drives
+  the key, progression template, motifs, rhythms and phrase transformations;
+  the rules enforce chord tones on strong beats, capped leaps, phrase breathing
+  gaps and the rejection of identical consecutive phrases. It does not model
+  voice-leading, counterpoint or a specific artist's style.
+- Harmony is bar-level and functional/diatonic. Borrowed chords, modulations,
+  reharmonisation and odd metres are not generated. The lead is monophonic and
+  the form is 4/4.
+- The default 64-bar form lasts about 3.7 minutes at 70 BPM. A longer session
+  repeats that form at the live tempo. Motif returns are deliberate, so
+  repetition is part of the design rather than an endless through-composed
+  generator.
+- Style pads change instruments and the MusicCoCa prompt live; the composed
+  notes stay fixed for the session. Launch with `--style` or use a different
+  `--seed` to change the piece itself.
 - The heartbeat is a fixed lub-dub pattern quantised to the live BPM. It is
   stable and exact, but it is not expressive: there is no swing, human timing,
-  or physiological beat-to-beat variation beyond the smoothed BPM. Iteration 4
-  adds four deterministic per-beat timbre/level variants, which breaks the
-  machine-gun repetition without introducing randomness or timing drift.
-- The iteration-4 heartbeat is shaped with a one-pole low-pass (140 Hz), a
-  longer decay, low-passed noise and tanh drive. That makes it deeper and more
-  rounded, but it is still a synthetic thump, not a recorded body sound. The
-  low-pass also removes some attack definition; `--heartbeat-lowpass 0` restores
-  the brighter attack for comparison, and `--heartbeat-subdivision 2` restores
-  the older offbeat tick.
+  or physiological beat-to-beat variation beyond the smoothed BPM. Four
+  deterministic per-beat timbre/level variants break the machine-gun repetition
+  without introducing randomness or timing drift.
+- The heartbeat is shaped with a one-pole low-pass (140 Hz), a longer decay,
+  low-passed noise and tanh drive. That makes it deeper and more rounded, but it
+  is still a synthetic thump, not a recorded body sound. The low-pass also
+  removes some attack definition; `--heartbeat-lowpass 0` restores the brighter
+  attack for comparison, and `--heartbeat-subdivision 2` restores the older
+  offbeat tick.
 - Outside the raw 60-90 BPM sweet spot, heartbeat tails overlap and short voices
   can end before their ADSR release. `extreme_bpm_stabilization` (on by default)
   applies a smooth factor that tightens the heartbeat decay to about 66% and
@@ -71,9 +73,9 @@ limits of the current implementation.
   synthetic drums). It is functional but not a sample library or a produced
   house record. The kick in the conditioning render is intentionally absent from
   the live mix so the heartbeat remains the only low pulse.
-- The harmony and eight-bar form are fixed, so the arrangement evolves through
-  layering and fills rather than through new chord changes. There is no
-  long-form section, breakdown or key change.
+- The arrangement evolves through phrase roles, register shifts, layering and
+  fills rather than through a new chord on every bar. There is no separate
+  breakdown or key change beyond what the composer writes into the form.
 - Each percussion voice is peak-calibrated, but the drum timbres are synthetic:
   the snare/clap are noise-based and can read as bright or "plastic" on some
   systems. `--percussion-gain` and `--no-percussion` are the quickest ablations.
@@ -88,34 +90,37 @@ limits of the current implementation.
   content varies from run to run, a two-session A/B of the gate differs by more
   than the isolated-bus measurement suggests. It is a targeted mitigation, not a
   guarantee of silence.
-- MRT2 can still produce vocal-like or unstable artefacts. The redesign removes
-  the lead melody and drum pulse from its conditioning, conditions it on the
-  electronic render, lowers its gain and filters it, which reduces but does not
-  eliminate the problem.
+- MRT2 can still produce vocal-like or unstable artefacts. The conditioning now
+  carries the composed pitched arrangement but excludes the heartbeat and the
+  deterministic percussion; filtering and a low gain reduce but do not eliminate
+  the problem.
 - The agent cannot subjectively hear audio. All claims here are numerical or
   structural; final musical acceptance requires a human listener.
 
-## Reference song
+## Generated conditioning and historical assets
 
-- The recording is never mixed in, and the default conditioning source is now
-  an **instrumental rendering of the MIDI transcription**, not the MP3. By
-  default that render is the iteration-4 electronic groove; the acoustic
-  iteration-2 render remains available with `--texture acoustic`. The MP3
-  remains available for comparison and for the `--conditioning audio` ablation.
+- No recording or MIDI file is read at runtime. The conditioning source is a
+  **deterministic offline render of the session composition**, cached under
+  `.cache/reference/`. By default that render is the electronic groove; the
+  acoustic texture uses a sparse bass/pad/lead arrangement.
 - Influence is still indirect:
   - 12-token MusicCoCa windows are coarse style descriptors.
-  - The prefill seeds a 28 s excerpt of the 48 s MIDI render. A longer session
+  - The prefill seeds a 28 s excerpt of the generated render. A longer session
     drifts away from that context; there is no re-prefill or sliding audio
     context.
-  - The loop repeats, so style windows derived from a longer render also repeat.
-  - The text style prompt is blended at 0.62 by default, so text and audio
+  - The form repeats, so style windows derived from the render also repeat.
+  - The text style prompt is blended at 0.80 by default, so text and audio
     conditioning both matter. Changing text alone cannot turn an acoustic render
     into a convincing house record; the electronic render and the deterministic
     groove do most of that work.
-- The generated output is not expected to quote or reproduce the song's melody.
-  Reference conditioning is a bias, not source separation or transcription.
-- The pitch profile comes from `basic_pitch_transcription.mid`; its accuracy is
-  not validated here (see `MIDI_ANALYSIS.md`).
+- The historical *If I Only Had a Heart* MP3 and Basic Pitch transcription
+  remain in `assets/music/` for offline analysis and comparison only. Their
+  accuracy caveats (merged vocals/accompaniment, noisy upper voice, diatonic
+  chord vocabulary) apply to that analysis tool, not to the runtime score.
+- The generated output is not expected to quote or reproduce the song's melody:
+  the runtime never sees it.
+- The pitch-class profile for the legacy scheduler is derived from the composed
+  scale and register, not from the historical transcription.
 
 ## Model / runtime
 
