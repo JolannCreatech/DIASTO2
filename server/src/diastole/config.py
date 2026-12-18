@@ -337,8 +337,16 @@ class AudioConfig:
     block_seconds: float = 0.02
     # Device latency is left at the driver default unless explicitly requested.
     latency: float | str | None = None
-    buffer_seconds: float = 1.6
-    start_threshold_seconds: float = 0.75
+    # Buffer large enough to absorb variable MRT2 inference times while keeping
+    # total session memory bounded.  3.0 s at 48 kHz stereo = ~72 min of audio
+    # capacity; the generation thread only writes when the fill fraction falls
+    # below the low-watermark, so the buffer never grows unbounded.
+    buffer_seconds: float = 3.0
+    # Pre-roll duration: seconds of audio filled before playback starts.
+    # With proactive generation after startup, a smaller pre-roll is sufficient
+    # because the generation thread immediately keeps the buffer filled.
+    # 2.0 s gives enough margin for the initial inference without undue delay.
+    start_threshold_seconds: float = 2.0
     target_fill_fraction: float = 0.85
     drain_on_stop: bool = True
 

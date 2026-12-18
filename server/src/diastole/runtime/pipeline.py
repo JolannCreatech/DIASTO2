@@ -217,6 +217,7 @@ class Pipeline:
         mock: bool = False,
         use_reference: bool = True,
         progress: Progress = None,
+        audio_sink=None,
     ) -> None:
         self.config = config or RuntimeConfig()
         self.seed = resolve_seed(self.config.seed)
@@ -295,6 +296,7 @@ class Pipeline:
             self.ring,
             processor=self.layers.process if self.layers is not None else None,
             recorder=self.recorder,
+            sink=audio_sink,
         )
         self.metrics = Metrics()
 
@@ -592,7 +594,6 @@ class Pipeline:
         return True
 
     def _generation_loop(self) -> None:
-        target_fill = self.config.audio.target_fill_fraction
         try:
             while not self._stop_event.is_set():
                 if self._pause_event.is_set():
@@ -601,11 +602,15 @@ class Pipeline:
                     continue
                 if self.config.duration is not None and self._audio_time >= self.config.duration:
                     break
-                if self.ring.fill_fraction >= target_fill:
-                    self._stop_event.wait(0.004)
-                    continue
-                if not self._generate_one():
-                    self._stop_event.wait(0.002)
+                # Always try to generate the next frame.  The ring buffer (3.0 s
+                # at 48 kHz stereo) provides ample margin for variable MRT2 inference
+                # time; we never hold back generation just because the buffer appears
+                # "full enough."  This guarantees that the consumption thread never
+                # starves due to generation being momentarily slow.
+                self._generate_one()
+                # Minimal yield so the thread does not spin when the stop event
+                # is set or the session is ending.
+                self._stop_event.wait(0.001)
         except Exception as exc:  # pragma: no cover - surface into report
             self._reference_error = f"generation error: {type(exc).__name__}: {exc}"
             self.progress(self._reference_error)
