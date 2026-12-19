@@ -8,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
+from diastole.audio.chain_metrics import chain_metrics
 from diastole.audio.monitor import AudioMonitor
 from diastole.config import AudioConfig
 
@@ -153,11 +154,16 @@ class AudioPlayer:
         *,
         processor=None,
         recorder: WavRecorder | None = None,
+        sink=None,
     ) -> None:
         self.config = config
         self.ring = ring
         self.processor = processor
         self.recorder = recorder
+        # Optional consumer of the already-processed stream (used by the
+        # server to fan out PCM to browsers).  It runs in the playback thread
+        # and is never allowed to break device playback or recording.
+        self.sink = sink
         self.monitor = AudioMonitor(sample_rate=config.sample_rate)
         self.frames_played = 0
         self.underruns = 0
@@ -180,6 +186,9 @@ class AudioPlayer:
         return samples
 
     def _emit(self, samples: np.ndarray) -> None:
+        # --- Measurement: emit start ---
+        chain_metrics.record_emit_start()
+        emit_t0 = time.perf_counter()
         if self._stream is not None:
             try:
                 self._stream.write(samples)
@@ -187,9 +196,16 @@ class AudioPlayer:
                 self.error = f"playback error: {exc}"
         if self.recorder is not None:
             self.recorder.write(samples)
+        if self.sink is not None:
+            try:
+                self.sink(samples)
+            except Exception as exc:  # pragma: no cover - defensive
+                self.error = f"audio stream error: {exc}"
         self.monitor.push(samples)
         self.frames_played += samples.shape[0]
         self._last_block_time = time.monotonic()
+        emit_t1 = time.perf_counter()
+        chain_metrics.record_emit_end((emit_t1 - emit_t0) * 1_000_000.0)
 
     @property
     def paused(self) -> bool:

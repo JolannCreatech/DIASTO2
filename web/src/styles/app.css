@@ -1,0 +1,1873 @@
+/* ------------------------------------------------------------------------- */
+/* App shell                                                                 */
+/* ------------------------------------------------------------------------- */
+
+.app {
+  position: relative;
+  min-height: 100vh;
+  min-height: 100dvh;
+  isolation: isolate;
+}
+
+.app-inner {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  max-width: 1140px;
+  min-height: 100vh;
+  min-height: 100dvh;
+  margin: 0 auto;
+  padding-top: calc(18px + var(--safe-top));
+  padding-right: calc(22px + var(--safe-right));
+  padding-bottom: calc(14px + var(--safe-bottom));
+  padding-left: calc(22px + var(--safe-left));
+}
+
+/* Background ambience: restrained cyan/magenta breath + engineering grid */
+.ambient {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background:
+    radial-gradient(120% 90% at 50% -10%, rgba(255, 255, 255, 0.035), transparent 60%),
+    var(--bg);
+}
+
+.ambient-glow {
+  position: absolute;
+  display: block;
+  border-radius: 50%;
+  filter: blur(10px);
+}
+
+.glow-cyan {
+  top: -32vw;
+  left: -18vw;
+  width: 64vw;
+  height: 64vw;
+  min-width: 420px;
+  min-height: 420px;
+  background: radial-gradient(circle, rgba(56, 232, 255, 0.13), transparent 64%);
+}
+
+.glow-magenta {
+  right: -24vw;
+  bottom: -36vw;
+  width: 68vw;
+  height: 68vw;
+  min-width: 460px;
+  min-height: 460px;
+  background: radial-gradient(circle, rgba(255, 79, 216, 0.11), transparent 64%);
+}
+
+.ambient-grid {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.028) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.028) 1px, transparent 1px);
+  background-size: 64px 64px;
+  mask-image: radial-gradient(90% 75% at 50% 35%, rgba(0, 0, 0, 0.85), transparent 78%);
+  -webkit-mask-image: radial-gradient(90% 75% at 50% 35%, rgba(0, 0, 0, 0.85), transparent 78%);
+}
+
+/* ------------------------------------------------------------------------- */
+/* Header                                                                    */
+/* ------------------------------------------------------------------------- */
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 34px;
+  padding: 2px 2px 4px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.wordmark {
+  height: 30px;
+  width: auto;
+  max-width: 100%;
+  object-fit: contain;
+  user-select: none;
+  -webkit-user-drag: none;
+  filter: drop-shadow(0 0 16px rgba(255, 79, 216, 0.18));
+}
+
+.server-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  min-height: 30px;
+  padding: 5px 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line);
+  background: rgba(15, 15, 21, 0.82);
+  color: var(--text-2);
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--faint);
+  flex: 0 0 auto;
+}
+
+.server-pill[data-tone="ok"] .status-dot {
+  background: var(--acid);
+  box-shadow: 0 0 10px rgba(182, 255, 60, 0.75);
+}
+
+.server-pill[data-tone="ok"] .status-label {
+  color: var(--text);
+}
+
+.server-pill[data-tone="wait"] .status-dot {
+  background: var(--cyan);
+}
+
+.server-pill[data-tone="warn"] .status-dot {
+  background: var(--orange);
+  box-shadow: 0 0 10px rgba(255, 184, 77, 0.55);
+}
+
+.server-pill[data-tone="warn"] .status-label {
+  color: var(--orange);
+}
+
+.server-pill[data-tone="bad"] .status-dot {
+  background: var(--danger);
+  box-shadow: 0 0 10px rgba(255, 93, 108, 0.55);
+}
+
+.server-pill[data-tone="bad"] .status-label {
+  color: var(--danger-soft);
+}
+
+.status-meta {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+  text-transform: none;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Fault banner                                                              */
+/* ------------------------------------------------------------------------- */
+
+.fault-banner {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 11px 13px;
+  border-radius: 14px;
+  border: 1px solid var(--orange-line);
+  background: var(--orange-wash);
+  color: #ffe6c2;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.fault-banner[data-kind="auth"] {
+  border-color: var(--magenta-line);
+  background: var(--magenta-wash);
+  color: #ffd9f6;
+}
+
+.fault-banner > .icon {
+  flex: 0 0 auto;
+}
+
+.banner-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.banner-retry {
+  flex: 0 0 auto;
+  min-height: 34px;
+  padding: 6px 12px;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Stage + panels                                                            */
+/* ------------------------------------------------------------------------- */
+
+.stage {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  gap: 14px;
+  align-content: start;
+  align-items: stretch;
+}
+
+.panel {
+  position: relative;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--line);
+  background: linear-gradient(180deg, rgba(21, 21, 30, 0.94), rgba(13, 13, 19, 0.96));
+  box-shadow:
+    0 24px 48px -34px rgba(0, 0, 0, 0.95),
+    inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.panel-head {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-bottom: 12px;
+}
+
+.eyebrow {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.17em;
+  text-transform: uppercase;
+  color: var(--cyan);
+}
+
+.garmin-panel .eyebrow {
+  color: var(--magenta);
+}
+
+.panel-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 720;
+  letter-spacing: -0.015em;
+  color: var(--text);
+}
+
+.control-column {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Garmin panel                                                              */
+/* ------------------------------------------------------------------------- */
+
+.garmin-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px;
+  overflow: hidden;
+  transition:
+    border-color 0.3s ease,
+    box-shadow 0.3s ease;
+}
+
+.garmin-panel::before {
+  content: "";
+  position: absolute;
+  top: -80px;
+  left: -60px;
+  width: 260px;
+  height: 260px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(56, 232, 255, 0.09), transparent 68%);
+  pointer-events: none;
+  opacity: 0.7;
+}
+
+.garmin-panel[data-state="live"] {
+  border-color: rgba(56, 232, 255, 0.28);
+  box-shadow:
+    0 24px 60px -34px rgba(56, 232, 255, 0.22),
+    0 24px 48px -34px rgba(0, 0, 0, 0.95),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.garmin-panel[data-state="error"] {
+  border-color: rgba(255, 93, 108, 0.32);
+}
+
+.heart-hero {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  min-height: 112px;
+}
+
+.pulse-visual {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 74px;
+  height: 74px;
+}
+
+.pulse-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1.5px solid var(--cyan);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.garmin-panel[data-live="true"] .pulse-ring {
+  animation: pulse-ring 1.9s var(--ease-out) infinite;
+}
+
+.garmin-panel[data-live="true"] .ring-two {
+  animation-delay: 0.95s;
+}
+
+.pulse-heart {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  border: 1px solid var(--line-strong);
+  background: radial-gradient(circle at 35% 28%, rgba(255, 255, 255, 0.08), rgba(12, 12, 17, 0.92));
+  color: var(--muted);
+  transition:
+    color 0.3s ease,
+    border-color 0.3s ease,
+    box-shadow 0.3s ease;
+}
+
+.garmin-panel[data-state="live"] .pulse-heart {
+  color: var(--cyan);
+  border-color: rgba(56, 232, 255, 0.6);
+  background: radial-gradient(circle at 35% 28%, rgba(56, 232, 255, 0.24), rgba(8, 18, 24, 0.94));
+  box-shadow:
+    0 0 32px rgba(56, 232, 255, 0.28),
+    inset 0 0 18px rgba(56, 232, 255, 0.14);
+}
+
+.garmin-panel[data-state="live"] .pulse-heart .icon {
+  animation: heart-beat 1.9s var(--ease-out) infinite;
+}
+
+.garmin-panel[data-state="stale"] .pulse-heart,
+.garmin-panel[data-state="scanning"] .pulse-heart,
+.garmin-panel[data-state="connecting"] .pulse-heart,
+.garmin-panel[data-state="waiting"] .pulse-heart {
+  color: var(--orange);
+  border-color: rgba(255, 184, 77, 0.35);
+}
+
+.garmin-panel[data-state="error"] .pulse-heart {
+  color: var(--danger);
+  border-color: rgba(255, 93, 108, 0.4);
+}
+
+.bpm-block {
+  min-width: 0;
+}
+
+.bpm-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-height: 68px;
+}
+
+.bpm-value {
+  font-size: clamp(58px, 7.2vw, 88px);
+  font-weight: 800;
+  line-height: 0.86;
+  letter-spacing: -0.045em;
+  font-variant-numeric: tabular-nums;
+  color: var(--faint);
+  transition:
+    color 0.25s ease,
+    text-shadow 0.25s ease;
+}
+
+.bpm-value[data-kind="live"] {
+  color: var(--cyan);
+  text-shadow: 0 0 38px rgba(56, 232, 255, 0.4);
+}
+
+.bpm-value[data-kind="stale"] {
+  color: var(--orange);
+  text-shadow: 0 0 28px rgba(255, 184, 77, 0.2);
+}
+
+.bpm-unit {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.garmin-panel[data-state="live"] .bpm-unit {
+  color: var(--cyan);
+}
+
+.garmin-panel[data-state="stale"] .bpm-unit {
+  color: var(--orange);
+}
+
+.heart-state {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 6px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+
+.heart-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--faint);
+  flex: 0 0 auto;
+}
+
+.heart-state[data-kind="live"] {
+  color: var(--cyan);
+}
+
+.heart-state[data-kind="live"] .heart-dot {
+  background: var(--cyan);
+  box-shadow: 0 0 10px rgba(56, 232, 255, 0.8);
+}
+
+.heart-state[data-kind="stale"],
+.heart-state[data-kind="scanning"],
+.heart-state[data-kind="connecting"],
+.heart-state[data-kind="waiting"] {
+  color: var(--orange);
+}
+
+.heart-state[data-kind="stale"] .heart-dot,
+.heart-state[data-kind="scanning"] .heart-dot,
+.heart-state[data-kind="connecting"] .heart-dot,
+.heart-state[data-kind="waiting"] .heart-dot {
+  background: var(--orange);
+}
+
+.heart-state[data-kind="error"] {
+  color: var(--danger-soft);
+}
+
+.heart-state[data-kind="error"] .heart-dot {
+  background: var(--danger);
+}
+
+.garmin-copy {
+  position: relative;
+  min-height: 42px;
+}
+
+.garmin-title {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 680;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.garmin-detail {
+  margin: 5px 0 0;
+  max-width: 44ch;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+
+.garmin-detail[data-tone="danger"] {
+  color: var(--danger-soft);
+}
+
+.device-chip {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 8px;
+  max-width: 100%;
+  padding: 7px 10px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--cyan);
+}
+
+.device-chip-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.device-chip-name {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.device-chip-address {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.garmin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: auto;
+}
+
+.garmin-actions .btn {
+  flex: 0 1 auto;
+}
+
+.device-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.device-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.device-drawer-title {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.device-drawer-count {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--cyan);
+}
+
+.device-options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 186px;
+  overflow-y: auto;
+  padding-right: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+
+.device-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 46px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease,
+    transform 0.12s var(--ease-out);
+}
+
+.device-option:hover {
+  border-color: var(--cyan-line);
+  background: var(--cyan-wash);
+}
+
+.device-option:active {
+  transform: scale(0.99);
+}
+
+.device-option-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  background: rgba(56, 232, 255, 0.1);
+  color: var(--cyan);
+}
+
+.device-option-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.device-option-name {
+  font-size: 12.5px;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.device-option-address {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.device-option-signal {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.device-option-action {
+  display: flex;
+  flex: 0 0 auto;
+  color: var(--faint);
+}
+
+.device-option:hover .device-option-action {
+  color: var(--cyan);
+}
+
+/* ------------------------------------------------------------------------- */
+/* Style pads                                                                */
+/* ------------------------------------------------------------------------- */
+
+.styles-panel {
+  padding: 18px 20px 20px;
+}
+
+.style-placeholder {
+  margin: 0;
+  padding: 18px 2px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.style-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.style-pad {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 66px;
+  padding: 10px 11px;
+  border-radius: 13px;
+  border: 1px solid var(--line);
+  background: linear-gradient(180deg, #181822, #111117);
+  color: var(--text-2);
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    border-color 0.16s ease,
+    background 0.16s ease,
+    color 0.16s ease,
+    transform 0.12s var(--ease-out),
+    opacity 0.16s ease;
+}
+
+.style-pad:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.22);
+  color: var(--text);
+}
+
+.style-pad:active:not(:disabled) {
+  transform: scale(0.975);
+}
+
+.style-pad:disabled {
+  cursor: not-allowed;
+}
+
+.style-grid[data-locked="true"] .style-pad {
+  opacity: 0.52;
+}
+
+.style-grid[data-locked="true"] .style-pad.is-selected {
+  opacity: 0.9;
+}
+
+.style-pad-index {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: var(--faint);
+  transition: color 0.16s ease;
+}
+
+.style-pad-label {
+  font-size: 12.5px;
+  font-weight: 720;
+  line-height: 1.15;
+  letter-spacing: 0.01em;
+}
+
+.style-pad.is-selected {
+  border-color: rgba(56, 232, 255, 0.62);
+  background: linear-gradient(180deg, rgba(56, 232, 255, 0.19), rgba(56, 232, 255, 0.06));
+  color: #eafdff;
+  box-shadow:
+    inset 0 0 0 1px rgba(56, 232, 255, 0.16),
+    0 10px 26px -18px rgba(56, 232, 255, 0.75);
+}
+
+.style-pad.is-selected .style-pad-index {
+  color: var(--cyan);
+}
+
+.style-pad.is-selected::after {
+  content: "";
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--cyan);
+  box-shadow: 0 0 10px rgba(56, 232, 255, 0.9);
+}
+
+/* ------------------------------------------------------------------------- */
+/* Transport                                                                 */
+/* ------------------------------------------------------------------------- */
+
+.transport-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+}
+
+.transport-row {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.btn-start {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 60px;
+  padding: 10px 20px;
+  border-radius: 15px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: linear-gradient(180deg, #c4ff5a, var(--acid));
+  color: var(--acid-ink);
+  font-size: 18px;
+  font-weight: 820;
+  letter-spacing: 0.14em;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  box-shadow:
+    0 16px 36px -18px rgba(182, 255, 60, 0.6),
+    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  transition:
+    transform 0.12s var(--ease-out),
+    filter 0.15s ease,
+    background 0.2s ease,
+    color 0.2s ease,
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
+}
+
+.btn-start:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.btn-start:active:not(:disabled) {
+  transform: scale(0.99);
+}
+
+.btn-start:disabled {
+  background: #191d16;
+  color: #6f7965;
+  border-color: rgba(182, 255, 60, 0.14);
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+.btn-start-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.btn-start.is-loading .btn-start-icon {
+  animation: spin 1s linear infinite;
+}
+
+.transport-label {
+  display: inline-block;
+}
+
+.transport-active {
+  display: flex;
+  gap: 9px;
+  width: 100%;
+}
+
+.btn-transport {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex: 1 1 0;
+  min-height: 54px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--line-strong);
+  background: var(--panel-3);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 760;
+  letter-spacing: 0.11em;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    transform 0.12s var(--ease-out),
+    opacity 0.15s ease;
+}
+
+.btn-transport:hover:not(:disabled) {
+  background: #22222e;
+  border-color: rgba(255, 255, 255, 0.26);
+}
+
+.btn-transport:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.btn-transport:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn-resume {
+  background: rgba(56, 232, 255, 0.14);
+  border-color: var(--cyan-line);
+  color: var(--cyan-soft);
+}
+
+.btn-resume:hover:not(:disabled) {
+  background: rgba(56, 232, 255, 0.22);
+  border-color: rgba(56, 232, 255, 0.65);
+}
+
+.btn-stop {
+  background: var(--danger-wash);
+  border-color: var(--danger-line);
+  color: var(--danger-soft);
+}
+
+.btn-stop:hover:not(:disabled) {
+  background: rgba(255, 93, 108, 0.2);
+  border-color: rgba(255, 93, 108, 0.62);
+}
+
+.transport-hint {
+  margin: 0;
+  min-height: 1.45em;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+
+.transport-hint[data-tone="ready"] {
+  color: #d9f8a6;
+}
+
+.transport-hint[data-tone="live"] {
+  color: var(--cyan);
+}
+
+.transport-hint[data-tone="muted"] {
+  color: var(--muted);
+}
+
+.transport-hint[data-tone="warn"] {
+  color: var(--orange);
+}
+
+.transport-hint[data-tone="danger"] {
+  color: var(--danger-soft);
+}
+
+/* ------------------------------------------------------------------------- */
+/* Session strip                                                             */
+/* ------------------------------------------------------------------------- */
+
+.session-strip {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: center;
+  gap: 8px;
+  padding: 12px 18px;
+  border-radius: var(--radius-md);
+}
+
+.session-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding-left: 12px;
+  border-left: 1px solid var(--line);
+}
+
+.session-field:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
+
+.session-label {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.session-value-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.session-state-dot {
+  align-self: center;
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+
+.session-strip[data-phase="running"] .session-state-dot {
+  background: var(--acid);
+  box-shadow: 0 0 11px rgba(182, 255, 60, 0.7);
+}
+
+.session-strip[data-phase="queued"] .session-state-dot,
+.session-strip[data-phase="warmup"] .session-state-dot,
+.session-strip[data-phase="paused"] .session-state-dot {
+  background: var(--orange);
+}
+
+.session-strip[data-phase="stopping"] .session-state-dot {
+  background: var(--danger);
+}
+
+.session-value {
+  font-size: 17px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.session-strip[data-active="false"] .session-value {
+  color: var(--text-2);
+}
+
+.session-strip[data-phase="running"] .session-state-value,
+.session-strip[data-phase="running"] .session-field:first-child .session-value {
+  color: var(--acid);
+}
+
+.session-strip[data-phase="paused"] .session-field:first-child .session-value {
+  color: var(--orange);
+}
+
+.session-strip[data-phase="stopping"] .session-field:first-child .session-value {
+  color: var(--danger-soft);
+}
+
+.session-unit {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  color: var(--muted);
+}
+
+/* ------------------------------------------------------------------------- */
+/* Wave dock                                                                 */
+/* ------------------------------------------------------------------------- */
+
+.wave-dock {
+  flex: 0 0 auto;
+  margin-top: auto;
+  padding: 12px 18px;
+  border-radius: 20px;
+  border: 1px solid var(--line-strong);
+  background: linear-gradient(180deg, rgba(19, 19, 27, 0.98), rgba(10, 10, 15, 0.99));
+  box-shadow:
+    0 -16px 44px -26px rgba(0, 0, 0, 0.95),
+    0 20px 44px -30px rgba(0, 0, 0, 0.95),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.wave-dock-inner {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.wave-meta {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.wave-status-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.wave-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+
+.wave-dock[data-tone="live"] .wave-dot {
+  background: var(--cyan);
+  box-shadow: 0 0 12px rgba(56, 232, 255, 0.85);
+  animation: dot-breathe 1.5s ease-in-out infinite;
+}
+
+.wave-dock[data-tone="live"] .wave-label {
+  color: var(--cyan);
+}
+
+.wave-dock[data-tone="waiting"] .wave-dot,
+.wave-dock[data-tone="warn"] .wave-dot {
+  background: var(--orange);
+  box-shadow: 0 0 10px rgba(255, 184, 77, 0.55);
+}
+
+.wave-dock[data-tone="waiting"] .wave-label,
+.wave-dock[data-tone="warn"] .wave-label {
+  color: var(--orange);
+}
+
+.wave-dock[data-tone="locked"] .wave-dot {
+  background: var(--magenta);
+  box-shadow: 0 0 10px rgba(255, 79, 216, 0.65);
+}
+
+.wave-dock[data-tone="locked"] .wave-label {
+  color: #ffb5ef;
+}
+
+.wave-dock[data-tone="danger"] .wave-dot {
+  background: var(--danger);
+  box-shadow: 0 0 10px rgba(255, 93, 108, 0.65);
+}
+
+.wave-dock[data-tone="danger"] .wave-label {
+  color: var(--danger-soft);
+}
+
+.wave-label {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: var(--text);
+}
+
+.wave-format {
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.wave-detail {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--text-2);
+}
+
+.wave-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 3px;
+}
+
+.wave-viz {
+  display: flex;
+  flex: 0 1 44%;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  min-width: 170px;
+  max-width: 440px;
+}
+
+.wave-canvas {
+  display: block;
+  width: 100%;
+  height: 54px;
+}
+
+.wave-timecode {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+/* ------------------------------------------------------------------------- */
+/* Motion                                                                    */
+/* ------------------------------------------------------------------------- */
+
+@keyframes pulse-ring {
+  0% {
+    transform: scale(0.82);
+    opacity: 0.65;
+  }
+  100% {
+    transform: scale(1.55);
+    opacity: 0;
+  }
+}
+
+@keyframes heart-beat {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  18% {
+    transform: scale(1.14);
+  }
+  36% {
+    transform: scale(1);
+  }
+  54% {
+    transform: scale(1.08);
+  }
+}
+
+@keyframes dot-breathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ------------------------------------------------------------------------- */
+/* Responsive                                                                */
+/* ------------------------------------------------------------------------- */
+
+@media (max-width: 900px) {
+  .app-inner {
+    max-width: 720px;
+    gap: 12px;
+  }
+
+  .stage {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .garmin-panel {
+    min-height: 0;
+  }
+
+  .bpm-value {
+    font-size: clamp(62px, 13vw, 88px);
+  }
+}
+
+@media (max-width: 620px) {
+  .app-inner {
+    gap: 10px;
+    padding-top: calc(12px + var(--safe-top));
+    padding-right: calc(14px + var(--safe-right));
+    padding-bottom: calc(10px + var(--safe-bottom));
+    padding-left: calc(14px + var(--safe-left));
+  }
+
+  .topbar {
+    min-height: 28px;
+    padding: 0 2px 2px;
+  }
+
+  .wordmark {
+    height: 25px;
+  }
+
+  .server-pill {
+    gap: 6px;
+    min-height: 27px;
+    padding: 4px 9px;
+    font-size: 9px;
+    letter-spacing: 0.1em;
+  }
+
+  .status-meta {
+    display: none;
+  }
+
+  .panel {
+    border-radius: 18px;
+  }
+
+  .panel-head {
+    margin-bottom: 10px;
+  }
+
+  .panel-title {
+    font-size: 16px;
+  }
+
+  .garmin-panel {
+    gap: 11px;
+    padding: 15px 16px 16px;
+  }
+
+  .heart-hero {
+    gap: 13px;
+    min-height: 92px;
+  }
+
+  .pulse-visual {
+    width: 60px;
+    height: 60px;
+  }
+
+  .pulse-heart {
+    width: 48px;
+    height: 48px;
+  }
+
+  .pulse-heart .icon {
+    width: 28px;
+    height: 28px;
+  }
+
+  .bpm-line {
+    min-height: 54px;
+  }
+
+  .bpm-value {
+    font-size: clamp(52px, 16vw, 72px);
+  }
+
+  .bpm-unit {
+    font-size: 8.5px;
+    letter-spacing: 0.12em;
+  }
+
+  .heart-state {
+    margin-top: 4px;
+    font-size: 9px;
+    letter-spacing: 0.09em;
+  }
+
+  .garmin-title {
+    font-size: 14.5px;
+  }
+
+  .garmin-detail {
+    margin-top: 3px;
+    font-size: 12px;
+    line-height: 1.4;
+  }
+
+  .garmin-actions .btn {
+    min-height: 44px;
+  }
+
+  .device-options {
+    max-height: 158px;
+  }
+
+  .styles-panel {
+    padding: 14px 16px 16px;
+  }
+
+  .style-grid {
+    gap: 7px;
+  }
+
+  .style-pad {
+    gap: 9px;
+    min-height: 54px;
+    padding: 8px 9px;
+    border-radius: 11px;
+  }
+
+  .style-pad-label {
+    font-size: 11.5px;
+  }
+
+  .style-pad-index {
+    font-size: 8px;
+  }
+
+  .style-pad.is-selected::after {
+    top: 8px;
+    right: 8px;
+    width: 5px;
+    height: 5px;
+  }
+
+  .transport-panel {
+    gap: 8px;
+    padding: 12px;
+  }
+
+  .btn-start {
+    min-height: 56px;
+    border-radius: 14px;
+    font-size: 17px;
+  }
+
+  .btn-transport {
+    min-height: 50px;
+    border-radius: 12px;
+    font-size: 12px;
+  }
+
+  .transport-hint {
+    font-size: 12px;
+    padding: 0 2px 2px;
+  }
+
+  .session-strip {
+    gap: 6px;
+    padding: 10px 12px;
+    border-radius: 15px;
+  }
+
+  .session-field {
+    padding-left: 8px;
+  }
+
+  .session-label {
+    font-size: 8px;
+    letter-spacing: 0.1em;
+  }
+
+  .session-value {
+    font-size: 14.5px;
+  }
+
+  .session-unit {
+    font-size: 8px;
+    letter-spacing: 0.04em;
+  }
+
+  .wave-dock {
+    padding: 10px 12px;
+    border-radius: 16px;
+  }
+
+  .wave-dock-inner {
+    gap: 10px;
+  }
+
+  .wave-label {
+    font-size: 10px;
+    letter-spacing: 0.1em;
+  }
+
+  .wave-format {
+    font-size: 8px;
+    padding: 1px 5px;
+  }
+
+  .wave-detail {
+    display: -webkit-box;
+    overflow: hidden;
+    font-size: 10.5px;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+
+  .wave-viz {
+    flex: 0 0 36%;
+    min-width: 104px;
+  }
+
+  .wave-canvas {
+    height: 44px;
+  }
+
+  .wave-timecode {
+    font-size: 9px;
+  }
+
+  .btn-small {
+    min-height: 44px;
+    padding: 6px 10px;
+    font-size: 11px;
+  }
+}
+
+@media (max-width: 370px) {
+  .wave-format {
+    display: none;
+  }
+
+  .session-value {
+    font-size: 13px;
+  }
+}
+
+/* Landscape phones (e.g. 844×390): compact two-column deck so the live
+   controls, session strip and audio dock fit on screen together.  States with
+   extra content (e.g. the scan device drawer) scroll vertically. */
+@media (max-height: 560px) and (orientation: landscape) {
+  .app-inner {
+    gap: 6px;
+    max-width: none;
+    padding-top: calc(6px + var(--safe-top));
+    padding-bottom: calc(6px + var(--safe-bottom));
+    padding-left: calc(14px + var(--safe-left));
+    padding-right: calc(14px + var(--safe-right));
+  }
+
+  .topbar {
+    min-height: 22px;
+    padding: 0;
+  }
+
+  .wordmark {
+    height: 20px;
+  }
+
+  .server-pill {
+    min-height: 24px;
+    padding: 3px 9px;
+  }
+
+  .stage {
+    grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+    gap: 6px;
+  }
+
+  .control-column {
+    gap: 10px;
+  }
+
+  .panel-head {
+    gap: 1px;
+    margin-bottom: 3px;
+  }
+
+  .eyebrow {
+    font-size: 8.5px;
+  }
+
+  .panel-title {
+    font-size: 13px;
+  }
+
+  .garmin-panel {
+    gap: 5px;
+    padding: 8px 12px;
+  }
+
+  .heart-hero {
+    gap: 10px;
+    min-height: 56px;
+  }
+
+  .pulse-visual {
+    width: 46px;
+    height: 46px;
+  }
+
+  .pulse-heart {
+    width: 38px;
+    height: 38px;
+  }
+
+  .pulse-heart .icon {
+    width: 22px;
+    height: 22px;
+  }
+
+  .bpm-line {
+    gap: 6px;
+    min-height: 36px;
+  }
+
+  .bpm-value {
+    font-size: 44px;
+  }
+
+  .bpm-unit {
+    font-size: 8px;
+  }
+
+  .heart-state {
+    margin-top: 1px;
+    font-size: 8.5px;
+    letter-spacing: 0.08em;
+  }
+
+  .garmin-copy {
+    min-height: 0;
+  }
+
+  .garmin-title {
+    font-size: 12.5px;
+  }
+
+  .garmin-detail {
+    display: none;
+  }
+
+  .device-chip {
+    padding: 4px 8px;
+  }
+
+  .garmin-actions .btn,
+  .device-option {
+    min-height: 44px;
+    padding-top: 5px;
+    padding-bottom: 5px;
+  }
+
+  .btn-small {
+    min-height: 44px;
+    padding: 4px 9px;
+  }
+
+  .device-options {
+    max-height: 106px;
+  }
+
+  .styles-panel {
+    padding: 8px 12px 9px;
+  }
+
+  .style-grid {
+    gap: 5px;
+  }
+
+  .style-pad {
+    gap: 4px;
+    min-height: 44px;
+    padding: 5px 8px;
+    border-radius: 10px;
+  }
+
+  .style-pad-index {
+    display: none;
+  }
+
+  .style-pad-label {
+    font-size: 11px;
+  }
+
+  .transport-panel {
+    gap: 4px;
+    padding: 7px 10px;
+  }
+
+  .btn-start {
+    min-height: 44px;
+    font-size: 15px;
+  }
+
+  .btn-transport {
+    min-height: 44px;
+  }
+
+  .transport-hint {
+    font-size: 10.5px;
+  }
+
+  .session-strip {
+    gap: 8px;
+    padding: 5px 12px;
+    border-radius: 12px;
+  }
+
+  .session-field {
+    gap: 1px;
+  }
+
+  .session-label {
+    font-size: 8px;
+  }
+
+  .session-value {
+    font-size: 13px;
+  }
+
+  .session-unit {
+    font-size: 8px;
+  }
+
+  .wave-dock {
+    padding: 5px 12px;
+    border-radius: 13px;
+  }
+
+  .wave-dock-inner {
+    gap: 12px;
+  }
+
+  .wave-meta {
+    gap: 2px;
+  }
+
+  .wave-label {
+    font-size: 10px;
+  }
+
+  .wave-detail {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    display: block;
+    font-size: 9.5px;
+    line-height: 1.3;
+  }
+
+  .wave-canvas {
+    height: 26px;
+  }
+
+  .wave-viz {
+    min-width: 140px;
+    max-width: 34%;
+  }
+
+  .wave-timecode {
+    font-size: 8px;
+  }
+}
+
+/* ------------------------------------------------------------------------- */
+/* Audio Diagnostics Panel                                                   */
+/* ------------------------------------------------------------------------- */
+
+.audio-diagnostics {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: none;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--line-strong);
+  background: linear-gradient(180deg, rgba(14, 14, 20, 0.97), rgba(9, 9, 13, 0.98));
+  box-shadow:
+    0 24px 60px -30px rgba(0, 0, 0, 0.95),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  font-size: 11.5px;
+  line-height: 1.4;
+  max-width: 620px;
+  max-height: 90vh;
+  overflow-y: auto;
+}
+
+.diag-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.diag-title {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--cyan);
+}
+
+.diag-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-2);
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.diag-close:hover {
+  background: var(--cyan-wash);
+  color: var(--cyan);
+}
+
+.diag-section {
+  margin-bottom: 10px;
+}
+
+.diag-section h3 {
+  margin: 0 0 6px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+
+.diag-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 14px;
+}
+
+.diag-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 3px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+}
+
+.diag-label {
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+}
+
+.diag-value {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.diag-chart-wrap {
+  margin-top: 8px;
+}
+
+.diag-buffer-chart {
+  width: 100%;
+  height: 64px;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  display: block;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

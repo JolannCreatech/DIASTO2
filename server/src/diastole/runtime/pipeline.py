@@ -27,6 +27,7 @@ from typing import Callable
 import numpy as np
 
 from diastole import config as cfg
+from diastole.audio.chain_metrics import chain_metrics
 from diastole.audio.mixer import RealtimeLayers
 from diastole.audio.playback import AudioPlayer, RingBuffer, WavRecorder
 from diastole.config import (
@@ -551,13 +552,21 @@ class Pipeline:
 
         style = self._style_tokens(audio_time)
         cond = self.adapter.conditioning(audio_time, cond_timeline, style)
+        # --- Measurement: generation start ---
+        chain_metrics.record_gen_start(self._frames)
         samples, latency_ms = self.engine.step(
             cond.style_tokens, cond.frame.notes, (cond.frame.drum,)
         )
+        # --- Measurement: generation end ---
+        chain_metrics.record_gen_end(self._frames, latency_ms)
         if samples.shape != (SAMPLES_PER_FRAME, self.config.audio.channels):
             raise RuntimeError(f"Engine returned {samples.shape}, expected {(SAMPLES_PER_FRAME, 2)}")
 
+        # --- Measurement: ring buffer write ---
+        ring_t0 = time.perf_counter()
         written = self.ring.write(samples)
+        ring_t1 = time.perf_counter()
+        chain_metrics.record_ring_write((ring_t1 - ring_t0) * 1_000_000.0)
         if written < samples.shape[0]:
             self.metrics.dropped_frames += samples.shape[0] - written
 
