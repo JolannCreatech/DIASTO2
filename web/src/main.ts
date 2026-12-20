@@ -7,6 +7,7 @@ import { createApi } from "./api/client";
 import { TOKEN_STORAGE_KEY, WebController } from "./controller";
 import { createAppView } from "./ui/AppView";
 import { whenReady } from "./platform";
+import { Platform } from "./platform/Platform";
 import { serverConfig } from "./platform/server-config";
 
 /**
@@ -107,6 +108,16 @@ function boot(): void {
   } else {
     mount();
   }
+
+  // Demonstrate the native bridge: read platform info once the app is up.
+  // Best-effort only — it never blocks or breaks boot.
+  void Platform.getPlatformInfo().then((info) => {
+    // eslint-disable-next-line no-console
+    console.log("[diastole/platform]", info);
+  }).catch((error) => {
+    // eslint-disable-next-line no-console
+    console.warn("[diastole/platform] bridge unavailable", error);
+  });
 }
 
 // Wait for the Capacitor native bridge on iOS before mounting, so plugins
