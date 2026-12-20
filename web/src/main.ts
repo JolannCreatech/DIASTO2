@@ -6,6 +6,8 @@ import wordmarkUrl from "./assets/wordmark.png";
 import { createApi } from "./api/client";
 import { TOKEN_STORAGE_KEY, WebController } from "./controller";
 import { createAppView } from "./ui/AppView";
+import { whenReady } from "./platform";
+import { serverConfig } from "./platform/server-config";
 
 /**
  * Token handling:
@@ -47,7 +49,7 @@ function mount(): void {
   if (!root) throw new Error("Missing #app root element");
 
   const token = readToken();
-  const api = createApi({ token });
+  const api = createApi({ token, baseUrl: serverConfig.baseUrl });
   let storage: Storage | null = null;
   let clientStorage: Storage | null = null;
   try {
@@ -61,7 +63,12 @@ function mount(): void {
     clientStorage = null;
   }
 
-  const controller = new WebController({ api, storage, clientStorage });
+  const controller = new WebController({
+    api,
+    storage,
+    clientStorage,
+    location: { protocol: serverConfig.protocol, host: serverConfig.host },
+  });
   const view = createAppView(root, {
     actions: controller.actions,
     wordmarkUrl,
@@ -94,8 +101,15 @@ function mount(): void {
   }
 }
 
-if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", mount, { once: true });
-} else {
-  mount();
+function boot(): void {
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", mount, { once: true });
+  } else {
+    mount();
+  }
 }
+
+// Wait for the Capacitor native bridge on iOS before mounting, so plugins
+// are available.  On desktop browsers this resolves immediately and boot
+// behaviour is unchanged.
+void whenReady().then(boot);
