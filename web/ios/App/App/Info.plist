@@ -48,5 +48,31 @@
 	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
+
+	<!--
+	App Transport Security.
+	Development only: allow cleartext HTTP so the app can reach a backend
+	running on the Mac's LAN address (or Tailscale) during development.
+	localhost inside the simulator/device is the device itself, never the
+	Mac.  Production MUST use https:// and wss:// and remove this exception.
+	-->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+		<key>NSAllowsArbitraryLoadsInWebContent</key>
+		<true/>
+	</dict>
+
+	<!--
+	Background modes: audio lets DIASTO² keep playing while the screen is
+	locked or the app is backgrounded.  Requires an active AVAudioSession
+	(playback category) — the WKWebView runs inside the app's audio
+	session.  Validated only on a physical device; see docs/ios.
+	-->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
 </dict>
 </plist>
