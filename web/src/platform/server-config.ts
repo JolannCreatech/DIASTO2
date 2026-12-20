@@ -17,6 +17,8 @@
  * should use `https://` (and `wss://` for the socket).
  */
 
+import { platform } from "./index";
+
 export interface ServerConfig {
   /** Canonical server origin with scheme, e.g. https://diastole.example.com */
   readonly origin: string;
@@ -68,7 +70,27 @@ function loadServerConfig(): ServerConfig {
     readEnvOrigin() ??
     DEFAULT_ORIGIN;
   const { origin, host, protocol, isSecure } = parseOrigin(raw);
-  return { origin, isSecure, baseUrl: origin, host, protocol };
+  const config: ServerConfig = { origin, isSecure, baseUrl: origin, host, protocol };
+
+  // On iOS, `0.0.0.0` refers to the device itself, never the Mac running the
+  // backend.  If the operator has not configured an explicit server URL, the
+  // app would silently attempt to connect to the iPhone's own port 8000 and
+  // fail with a cryptic network error.  Make the misconfiguration obvious.
+  if (
+    platform.isIOS &&
+    origin === DEFAULT_ORIGIN &&
+    typeof window !== "undefined"
+  ) {
+    // eslint-disable-next-line no-console
+    console.warn(
+      "[diastole/server-config] No DIASTOLE_SERVER_URL configured for iOS. " +
+        "Connecting to 0.0.0.0:8000 targets this device, not the Mac. " +
+        "Set DIASTOLE_SERVER_URL to the Mac's LAN address (e.g. http://192.168.1.42:8000) " +
+        "or a Tailscale address, or use https:// for production.",
+    );
+  }
+
+  return config;
 }
 
 export const serverConfig = loadServerConfig();
